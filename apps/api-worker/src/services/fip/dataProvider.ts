@@ -972,8 +972,43 @@ export async function getDividendHistory(
   }
 
   const results: Record<string, number> = {};
+  let qYahooTicker: string | null = null;
 
-  // 1. Check D1 dividend_cache
+  // 0. Check Wonder Quant packed single-row series first (0 external HTTP calls)
+  if (!isin.startsWith("CASH_")) {
+    try {
+      const qFund = await resolveQuantFund(db, isin);
+      if (qFund) {
+        if (qFund.yahoo_ticker) {
+          qYahooTicker = qFund.yahoo_ticker;
+        }
+        // Guard accumulating funds so spurious Yahoo/cache rows never leak dividends
+        if (
+          !qFund.is_distributing &&
+          /(Acc|Accumulat|累積|累积|不派息)/i.test(
+            `${qFund.name || ""} ${qFund.commentary || ""} ${(qFund.tags || []).join(" ")}`
+          )
+        ) {
+          memoryDividendCache.set(cacheKey, { divs: results, expiresAt: Date.now() + 10 * 60 * 1000 });
+          return results;
+        }
+        if (qFund.slug) {
+          const qSeries = await getQuantFundSeries(db, qFund.slug);
+          if (qSeries && Object.keys(qSeries.dividends).length > 0) {
+            for (const [dt, amt] of Object.entries(qSeries.dividends)) {
+              if (dt >= startStr && amt > 0) {
+                results[dt] = Number(amt);
+              }
+            }
+          }
+        }
+      }
+    } catch {
+      // ignore and fallback
+    }
+  }
+
+  // 1. Check D1 dividend_cache (fill any dates missing from Wonder Quant series)
   try {
     const rows = await db
       .prepare(
@@ -982,7 +1017,7 @@ export async function getDividendHistory(
       .bind(isin, startStr)
       .all<{ d: string; amount: number }>();
     for (const r of rows.results || []) {
-      if (r.d && r.amount > 0) {
+      if (r.d && r.amount > 0 && results[r.d] === undefined) {
         results[r.d] = Number(r.amount);
       }
     }
@@ -990,10 +1025,10 @@ export async function getDividendHistory(
     // ignore
   }
 
-  // 2. If empty and not CASH, try Yahoo Finance 10y chart with events=div
+  // 2. If still empty and not CASH, try Yahoo Finance 10y chart with events=div
   if (Object.keys(results).length === 0 && !isin.startsWith("CASH_")) {
     const meta = await getAssetMetadata(db, isin);
-    const yahooTicker = normalizeForYahoo(meta.ticker || isin);
+    const yahooTicker = normalizeForYahoo(qYahooTicker || meta.ticker || isin);
     const yfData = await fetchYahooChart(yahooTicker, "10y", true);
     if (yfData && Object.keys(yfData.dividends).length > 0) {
       const stmts: D1PreparedStatement[] = [];

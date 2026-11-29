@@ -390,7 +390,17 @@ export async function loadQuantCatalog(db: D1Database): Promise<{
       results = res.results;
     }
 
-    const rows: QuantFundCatalogRow[] = (results || []).map((r) => ({
+    const rows: QuantFundCatalogRow[] = (results || []).map((r) => {
+      const isBoxx =
+        (r.code && String(r.code).toUpperCase() === "BOXX") ||
+        (r.slug && String(r.slug).toUpperCase() === "BD_BOXX") ||
+        (r.isin && String(r.isin).toUpperCase() === "US00400A5063");
+      const isAccumulatorOrNonDist =
+        isBoxx ||
+        (r.is_distributing != null && !Boolean(r.is_distributing)) ||
+        /\b(acc|accumulation|accumulating)\b/i.test(`${r.name || ""} ${r.name_en || ""}`);
+
+      return {
       slug: r.slug,
       code: r.code || r.slug,
       aia_code: r.aia_code || null,
@@ -425,9 +435,11 @@ export async function loadQuantCatalog(db: D1Database): Promise<{
           ? Number(r.duration)
           : null,
       yield_pct:
-        r.yield_pct != null && Number(r.yield_pct) > 0 && Number(r.yield_pct) <= 25
-          ? Number(r.yield_pct)
-          : null,
+        isAccumulatorOrNonDist
+          ? 0
+          : r.yield_pct != null && Number(r.yield_pct) > 0 && Number(r.yield_pct) <= 25
+            ? Number(r.yield_pct)
+            : null,
       avg_rating: r.avg_rating || null,
       credit_quality: r.credit_quality || null,
       morningstar_url: r.morningstar_url || null,
@@ -458,15 +470,17 @@ export async function loadQuantCatalog(db: D1Database): Promise<{
       r2_3y: r.r2_3y != null ? Number(r.r2_3y) : null,
       ir_3y: r.ir_3y != null ? Number(r.ir_3y) : null,
       div_yield_ttm:
-        r.div_yield_ttm != null && Number(r.div_yield_ttm) > 0 && Number(r.div_yield_ttm) < 0.25
-          ? Number(r.div_yield_ttm)
-          : r.sop_dividend_yield_ttm != null && Number(r.sop_dividend_yield_ttm) > 0 && Number(r.sop_dividend_yield_ttm) < 25
-            ? Number(r.sop_dividend_yield_ttm) / 100
-            : r.yield_pct != null && Number(r.yield_pct) > 0 && Number(r.yield_pct) < 25
-              ? Number(r.yield_pct) / 100
-              : r.div_yield_ttm != null && Number(r.div_yield_ttm) === 0
-                ? 0
-                : null,
+        isAccumulatorOrNonDist
+          ? 0
+          : r.div_yield_ttm != null && Number(r.div_yield_ttm) > 0 && Number(r.div_yield_ttm) < 0.25
+            ? Number(r.div_yield_ttm)
+            : r.sop_dividend_yield_ttm != null && Number(r.sop_dividend_yield_ttm) > 0 && Number(r.sop_dividend_yield_ttm) < 25
+              ? Number(r.sop_dividend_yield_ttm) / 100
+              : r.yield_pct != null && Number(r.yield_pct) > 0 && Number(r.yield_pct) < 25
+                ? Number(r.yield_pct) / 100
+                : r.div_yield_ttm != null && Number(r.div_yield_ttm) === 0
+                  ? 0
+                  : null,
       peer_rank_pct: r.peer_rank_pct != null ? Number(r.peer_rank_pct) : null,
       quant_score: r.quant_score != null ? Number(r.quant_score) : null,
       quant_grade: r.quant_grade || null,
@@ -478,8 +492,18 @@ export async function loadQuantCatalog(db: D1Database): Promise<{
       sop_valuation_zone: r.sop_valuation_zone || null,
       sop_report_date: r.sop_report_date || null,
       sop_valuation_pct_5y: r.sop_valuation_pct_5y != null ? Number(r.sop_valuation_pct_5y) : null,
-      sop_dividend_yield_ttm: r.sop_dividend_yield_ttm != null ? Number(r.sop_dividend_yield_ttm) : null,
-      sop_dividend_spread_rf: r.sop_dividend_spread_rf != null ? Number(r.sop_dividend_spread_rf) : null,
+      sop_dividend_yield_ttm:
+        isBoxx
+          ? 0
+          : r.sop_dividend_yield_ttm != null
+            ? Number(r.sop_dividend_yield_ttm)
+            : null,
+      sop_dividend_spread_rf:
+        isBoxx
+          ? null
+          : r.sop_dividend_spread_rf != null
+            ? Number(r.sop_dividend_spread_rf)
+            : null,
       sop_red_flag_top: r.sop_red_flag_top || null,
       research_queue_status: r.research_queue_status || null,
       research_priority: r.research_priority || null,
@@ -492,7 +516,8 @@ export async function loadQuantCatalog(db: D1Database): Promise<{
       admin_core_note: r.admin_core_note || null,
       admin_core_updated_at: r.admin_core_updated_at || null,
       admin_core_updated_by: r.admin_core_updated_by || null,
-    }));
+    };
+    });
 
     const lookup = new Map<string, QuantFundCatalogRow>();
     // 1. 共享别名键（isin / yahoo_ticker / cn_code / code）：信息丰富度更高的份额优先胜出

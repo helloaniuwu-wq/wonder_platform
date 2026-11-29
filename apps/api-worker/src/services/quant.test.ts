@@ -1593,6 +1593,43 @@ describe("Core-Satellite, Homogeneous Deduplication, Hard Caps & AI Fund Swappin
     expect(impliedYield).toBeLessThan(0.04);
   });
 
+  it("strictly sets div_yield_ttm and yield_pct to 0 for BOXX and non-distributing accumulators", async () => {
+    clearQuantStoreCaches();
+    const { db } = createMockD1({
+      funds: [
+        {
+          slug: "BD_BOXX",
+          code: "BOXX",
+          isin: "US00400A5063",
+          name: "Alpha Architect 1-3 Month Box ETF",
+          asset_class: "固定收益",
+          is_distributing: 0,
+          yield_pct: 4.11,
+          primary_source: "yfinance",
+          data_tier: "A",
+          is_trackable: 1,
+          status: "active",
+        },
+      ],
+      metrics: [
+        {
+          slug: "BD_BOXX",
+          div_yield_ttm: 0.0411,
+          sop_dividend_yield_ttm: 4.11,
+          sop_dividend_spread_rf: -0.83,
+        },
+      ],
+    });
+
+    const cat = await loadQuantCatalog(db);
+    const boxx = cat.lookup.get("BOXX");
+    expect(boxx).toBeDefined();
+    expect(boxx?.div_yield_ttm).toBe(0);
+    expect(boxx?.yield_pct).toBe(0);
+    expect(boxx?.sop_dividend_yield_ttm).toBe(0);
+    expect(boxx?.sop_dividend_spread_rf).toBeNull();
+  });
+
   it("resolves UCITS LSE ticker aliases (VHYL/IBTU/IDUS/IDBT/EQQU) and dedupes Acc/Dist share twins", async () => {
     clearQuantStoreCaches();
     const { db } = createMockD1({

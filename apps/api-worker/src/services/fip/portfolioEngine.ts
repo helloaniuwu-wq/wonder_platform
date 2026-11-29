@@ -596,6 +596,7 @@ export class PortfolioEngine {
       const sharesAtTime = this.getSharesOnDate(isin, r.date);
       const shares = sharesAtTime > 0 ? sharesAtTime : portfolio[isin]?.shares || 0;
       const meta = await getAssetMetadata(this.db, isin);
+      const assetCcy = r.currency || (await resolveAssetCurrency(this.db, isin));
       const amtPerShare = Number(r.amount_per_share || 0);
       const total = Math.round(shares * amtPerShare * 100) / 100;
 
@@ -608,16 +609,17 @@ export class PortfolioEngine {
         shares_held: shares,
         amount_per_share: amtPerShare,
         total_amount: total,
-        currency: r.currency || guessCurrencyFromIsin(isin),
+        currency: assetCcy,
       });
     }
 
-    // 2. 自动分红 (Automatic Dividends from dividend_cache / Yahoo)
+    // 2. 自动分红 (Automatic Dividends from Wonder Quant / dividend_cache / Yahoo)
     const firstTxDate = this.transactions[0]?.date || "2020-01-01";
     const todayStr = new Date().toISOString().slice(0, 10);
     for (const isin of isins) {
       const blockedDates = manualDatesByIsin[isin] || new Set();
       const meta = await getAssetMetadata(this.db, isin);
+      const assetCcy = await resolveAssetCurrency(this.db, isin);
       const divHistory = await getDividendHistory(this.db, isin, firstTxDate);
 
       for (const [dateStr, amt] of Object.entries(divHistory)) {
@@ -638,7 +640,7 @@ export class PortfolioEngine {
             shares_held: sharesAtTime,
             amount_per_share: amt,
             total_amount: total,
-            currency: guessCurrencyFromIsin(isin),
+            currency: assetCcy,
           });
         }
       }

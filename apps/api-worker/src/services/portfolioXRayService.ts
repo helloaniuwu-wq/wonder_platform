@@ -796,6 +796,16 @@ export async function computeFullPortfolioXRay(
     const ccy = (h.currency || cat?.currency || guessCurrencyFromIsin(h.isin) || "USD").toUpperCase();
     currencyWeights[ccy] = (currencyWeights[ccy] || 0) + w;
 
+    const isBoxx =
+      h.isin?.toUpperCase() === "BOXX" ||
+      cat?.code?.toUpperCase() === "BOXX" ||
+      cat?.slug === "BD_BOXX" ||
+      (h.isin && h.isin.toUpperCase() === "US00400A5063");
+    const isAccumulatorOrNonDist =
+      isBoxx ||
+      (cat?.is_distributing === false || (cat?.is_distributing as any) === 0) ||
+      /\b(acc|accumulation|accumulating)\b/i.test(`${cat?.name || ""} ${cat?.name_en || ""} ${resolvedName || ""} ${h.isin}`);
+
     // Asset class split
     const xray = cat?.xray_profile || null;
     if (instType === "cash") {
@@ -974,12 +984,16 @@ export async function computeFullPortfolioXRay(
       }
 
       const rawYield =
-        h.dividend_yield != null
+        isBoxx || (h.dividend_yield == null && isAccumulatorOrNonDist)
+          ? 0
+          : h.dividend_yield != null
           ? Number(h.dividend_yield)
-          : cat?.sop_dividend_yield_ttm != null
-          ? Number(cat.sop_dividend_yield_ttm)
           : cat?.div_yield_ttm != null
           ? Number(cat.div_yield_ttm) * 100
+          : cat?.sop_dividend_yield_ttm != null
+          ? Number(cat.sop_dividend_yield_ttm)
+          : cat?.yield_pct != null
+          ? Number(cat.yield_pct)
           : effYtm;
       if (rawYield != null && Number.isFinite(Number(rawYield)) && Number(rawYield) >= 0) {
         yieldW += w;
@@ -1135,7 +1149,13 @@ export async function computeFullPortfolioXRay(
       stars: cat?.morningstar_stars ?? null,
       grade: cat?.quant_grade ?? null,
       duration: h.duration ?? cat?.duration ?? xray?.valuation?.duration ?? null,
-      yield_pct: h.dividend_yield ?? h.ytm ?? cat?.yield_pct ?? cat?.sop_dividend_yield_ttm ?? null,
+      yield_pct:
+        isBoxx || (h.dividend_yield == null && isAccumulatorOrNonDist)
+          ? 0
+          : h.dividend_yield ??
+            (cat?.div_yield_ttm != null
+              ? Number(cat.div_yield_ttm) * 100
+              : (h.ytm ?? cat?.yield_pct ?? cat?.sop_dividend_yield_ttm ?? null)),
       has_sop_report: Boolean(cat?.has_sop_report),
       sop_medal:
         !includeInternalWarnings && cat?.sop_medal === "Negative"
