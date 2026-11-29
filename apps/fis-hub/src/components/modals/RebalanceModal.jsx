@@ -16,6 +16,10 @@ const RebalanceModal = ({
   rebalancePreview, setRebalancePreview,
   rebalanceDate, setRebalanceDate,
   rebalanceDraftTargets, setRebalanceDraftTargets,
+  rebalanceReinvestDiv = true,
+  setRebalanceReinvestDiv = () => {},
+  rebalanceRefreshing = false,
+  handleRebalanceToggleReinvest = null,
   handleRebalanceSaveAndCalc,
   handleRebalanceExecute,
   portfolioId,
@@ -23,6 +27,7 @@ const RebalanceModal = ({
 }) => {
   const [subStep, setSubStep]         = useState('date');   // 'date' | 'loading' | 'edit'
   const [liveWeights, setLiveWeights] = useState([]);       // [{isin, name, weight_pct, ...}]
+  const [liveSummary, setLiveSummary] = useState(null);     // { baseCurrency, totalAssetsBase, totalCashBase, dividendStrategy }
   const [localTargets, setLocalTargets] = useState({});     // { ISIN: '25' } (pct string)
   const [calculating, setCalculating]   = useState(false);
 
@@ -34,6 +39,7 @@ const RebalanceModal = ({
     if (showRebalanceModal) {
       setSubStep('date');
       setLiveWeights([]);
+      setLiveSummary(null);
       setLocalTargets({});
     }
   }
@@ -61,6 +67,12 @@ const RebalanceModal = ({
       const json = await res.json();
       const weights = json.weights || [];
       setLiveWeights(weights);
+      setLiveSummary({
+        baseCurrency: json.base_currency || 'USD',
+        totalAssetsBase: Number(json.total_assets_base ?? json.total_nav_usd ?? 0),
+        totalCashBase: Number(json.total_cash_base ?? 0),
+        dividendStrategy: json.dividend_strategy || 'CASH',
+      });
       // 取到实时权重后，用已保存的草稿目标预填输入框
       if (weights.length > 0) {
         const init = {};
@@ -156,7 +168,13 @@ const RebalanceModal = ({
   // ─────────────────────────────────────────────────────────────────
   //  SUB-STEP: edit targets
   // ─────────────────────────────────────────────────────────────────
-  const renderEditStep = () => (
+  const renderEditStep = () => {
+    const editCcy = liveSummary?.baseCurrency || 'USD';
+    const editSym = getCurrencySymbol(editCcy);
+    const fmtEdit = (v) => `${editSym}${Math.round(Number(v) || 0).toLocaleString()}`;
+    const totalCashBase = Number(liveSummary?.totalCashBase ?? 0);
+    const totalAssetsBase = Number(liveSummary?.totalAssetsBase ?? 0);
+    return (
     <div>
       {/* Date badge */}
       <div style={{
@@ -239,6 +257,71 @@ const RebalanceModal = ({
         </table>
       </div>
 
+      {/* Dividend Reinvestment Mode Selector */}
+      <div style={{
+        background: 'var(--surface-subtle)',
+        border: '1px solid var(--border-subtle)',
+        borderRadius: 10,
+        padding: '12px 14px',
+        marginBottom: 14,
+      }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
+          <span style={{ fontSize: '0.82rem', fontWeight: 700, color: 'var(--text-primary)' }}>
+            分红复投选项（现金/分红处理方式）
+          </span>
+          <span style={{ fontSize: '0.74rem', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
+            持仓 {fmtEdit(totalAssetsBase)} · 现金/分红 {fmtEdit(totalCashBase)}
+          </span>
+        </div>
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8 }}>
+          <button
+            type="button"
+            onClick={() => setRebalanceReinvestDiv(true)}
+            style={{
+              textAlign: 'left',
+              padding: '10px 12px',
+              borderRadius: 8,
+              cursor: 'pointer',
+              border: `1px solid ${rebalanceReinvestDiv ? 'var(--accent-color)' : 'var(--border-subtle)'}`,
+              background: rebalanceReinvestDiv ? 'rgba(var(--accent-color-rgb, 16, 185, 129), 0.1)' : 'var(--surface-card)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <div style={{ fontSize: '0.84rem', fontWeight: 700, color: rebalanceReinvestDiv ? 'var(--accent-color)' : 'var(--text-primary)', marginBottom: 3 }}>
+              {rebalanceReinvestDiv ? '● ' : '○ '}分红再放入（复投）
+            </div>
+            <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+              将钱包分红/现金（{fmtEdit(totalCashBase)}）一并纳入再平衡基数，按目标权重买入配置。
+            </div>
+          </button>
+          <button
+            type="button"
+            onClick={() => setRebalanceReinvestDiv(false)}
+            style={{
+              textAlign: 'left',
+              padding: '10px 12px',
+              borderRadius: 8,
+              cursor: 'pointer',
+              border: `1px solid ${!rebalanceReinvestDiv ? 'var(--accent-secondary)' : 'var(--border-subtle)'}`,
+              background: !rebalanceReinvestDiv ? 'rgba(var(--accent-secondary-rgb, 99, 102, 241), 0.1)' : 'var(--surface-card)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <div style={{ fontSize: '0.84rem', fontWeight: 700, color: !rebalanceReinvestDiv ? 'var(--accent-secondary)' : 'var(--text-primary)', marginBottom: 3 }}>
+              {!rebalanceReinvestDiv ? '● ' : '○ '}分红不放入（保留现金）
+            </div>
+            <div style={{ fontSize: '0.74rem', color: 'var(--text-secondary)', lineHeight: 1.45 }}>
+              仅按现有基金持仓（{fmtEdit(totalAssetsBase)}）内部调仓，分红现金保留在钱包不动。
+            </div>
+          </button>
+        </div>
+        {totalCashBase <= 0.01 && (
+          <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginTop: 8 }}>
+            当前钱包现金/分红余额为 {fmtEdit(0)}，两种模式测算结果一致。
+          </div>
+        )}
+      </div>
+
       {/* Weight total bar */}
       <div style={{
         display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16,
@@ -281,7 +364,8 @@ const RebalanceModal = ({
         </button>
       </div>
     </div>
-  );
+    );
+  };
 
   // ─────────────────────────────────────────────────────────────────
   //  STEP 2: trade preview
@@ -289,25 +373,76 @@ const RebalanceModal = ({
   const renderStep2 = () => {
     const rbCcy = rebalancePreview.base_currency || 'USD';
     const rbSym = getCurrencySymbol(rbCcy);
-    const fmt   = v => `${rbSym}${Math.round(v).toLocaleString()}`;
+    const fmt   = v => `${rbSym}${Math.round(v || 0).toLocaleString()}`;
+    const reinvestMode = rebalancePreview.reinvest_dividends !== undefined
+      ? Boolean(rebalancePreview.reinvest_dividends)
+      : Boolean(rebalanceReinvestDiv);
+    const rebalanceBaseVal = rebalancePreview.rebalance_base ?? rebalancePreview.total_nav_base;
+    const hasAssetTrades = Boolean(rebalancePreview?.trades?.some(t => !t.is_cash));
     return (
       <div>
+        <div style={{
+          display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 10,
+          background: 'var(--surface-subtle)', border: '1px solid var(--border-subtle)',
+          borderRadius: 8, padding: '8px 12px', marginBottom: 14,
+        }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: '0.82rem', fontWeight: 600, color: 'var(--text-primary)' }}>
+            <span>分红复投选项：</span>
+            {rebalanceRefreshing && (
+              <RefreshCw size={13} style={{ animation: 'spin 1s linear infinite', color: 'var(--accent-color)' }} />
+            )}
+          </div>
+          <div className="lab-segmented">
+            <button
+              type="button"
+              disabled={rebalanceRefreshing}
+              aria-pressed={reinvestMode}
+              onClick={() => handleRebalanceToggleReinvest && handleRebalanceToggleReinvest(true)}
+            >
+              分红再放入（复投）
+            </button>
+            <button
+              type="button"
+              disabled={rebalanceRefreshing}
+              aria-pressed={!reinvestMode}
+              onClick={() => handleRebalanceToggleReinvest && handleRebalanceToggleReinvest(false)}
+            >
+              分红不放入（保留钱包）
+            </button>
+          </div>
+        </div>
+
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10, marginBottom: 16 }}>
           {[
-            { label: `Total NAV (${rbCcy})`,  value: fmt(rebalancePreview.total_nav_base),   color: 'var(--success, #10b981)', bg: 'rgba(16,185,129,0.08)',  bdr: 'rgba(16,185,129,0.28)' },
-            { label: `Cash Pool (${rbCcy})`,  value: fmt(rebalancePreview.total_cash_base),  color: 'var(--warning, #d97706)', bg: 'rgba(245,158,11,0.08)',  bdr: 'rgba(245,158,11,0.28)' },
-            { label: 'Cash % of NAV',          value: `${rebalancePreview.cash_pct?.toFixed(1)}%`, color: 'var(--accent-secondary)', bg: 'rgba(168,85,247,0.08)', bdr: 'rgba(168,85,247,0.28)' },
+            { label: `Total NAV (${rbCcy})`, value: fmt(rebalancePreview.total_nav_base), sub: '持仓 + 现金总净值', color: 'var(--success, #10b981)', bg: 'rgba(16,185,129,0.08)', bdr: 'rgba(16,185,129,0.28)' },
+            { label: `Rebalance Base (${rbCcy})`, value: fmt(rebalanceBaseVal), sub: reinvestMode ? '含分红现金' : '仅现有持仓', color: 'var(--accent-color)', bg: 'rgba(var(--accent-color-rgb, 16, 185, 129), 0.08)', bdr: 'rgba(var(--accent-color-rgb, 16, 185, 129), 0.28)' },
+            { label: `Cash / Dividend (${rbCcy})`, value: fmt(rebalancePreview.total_cash_base), sub: `${(rebalancePreview.cash_pct ?? 0).toFixed(1)}% · ${reinvestMode ? '将复投' : '保留不放入'}`, color: 'var(--warning, #d97706)', bg: 'rgba(245,158,11,0.08)', bdr: 'rgba(245,158,11,0.28)' },
           ].map(c => (
             <div key={c.label} style={{ background: c.bg, border: `1px solid ${c.bdr}`, borderRadius: 8, padding: '10px 14px', textAlign: 'center' }}>
               <div style={{ color: 'var(--text-secondary)', fontSize: '0.74rem', marginBottom: 4 }}>{c.label}</div>
               <div style={{ color: c.color, fontWeight: 700, fontSize: '1.05rem' }}>{c.value}</div>
+              <div style={{ color: 'var(--text-muted)', fontSize: '0.68rem', marginTop: 2 }}>{c.sub}</div>
             </div>
           ))}
         </div>
 
         {rebalancePreview.total_cash_base > 0 && (
-          <div style={{ background: 'rgba(245,158,11,0.08)', border: '1px solid rgba(245,158,11,0.25)', borderRadius: 8, padding: '9px 14px', marginBottom: 14, fontSize: '0.81rem', color: 'var(--text-secondary)' }}>
-            💡 <strong style={{ color: 'var(--warning, #d97706)' }}>Dividend Cash:</strong> 闲置现金（含分红）已计入 NAV，BUY 指令将把现金部署回目标资产。
+          <div style={{
+            background: reinvestMode ? 'rgba(245,158,11,0.08)' : 'rgba(var(--accent-secondary-rgb, 99, 102, 241), 0.08)',
+            border: `1px solid ${reinvestMode ? 'rgba(245,158,11,0.25)' : 'rgba(var(--accent-secondary-rgb, 99, 102, 241), 0.25)'}`,
+            borderRadius: 8, padding: '9px 14px', marginBottom: 14, fontSize: '0.81rem', color: 'var(--text-secondary)',
+          }}>
+            {reinvestMode ? (
+              <>
+                💡 <strong style={{ color: 'var(--warning, #d97706)' }}>分红再放入模式：</strong>
+                闲置现金（含分红 {fmt(rebalancePreview.total_cash_base)}）已纳入再平衡基数，BUY 指令将把现金部署回目标资产。
+              </>
+            ) : (
+              <>
+                🔒 <strong style={{ color: 'var(--accent-secondary)' }}>分红不放入模式：</strong>
+                仅按现有持仓（{fmt(rebalanceBaseVal)}）内部调仓（卖超配买低配），钱包分红现金（{fmt(rebalancePreview.total_cash_base)}）保留不动。
+              </>
+            )}
           </div>
         )}
 
@@ -343,7 +478,9 @@ const RebalanceModal = ({
                     <td>
                       {cash ? (
                         <><span style={{ color: 'var(--warning, #d97706)', fontWeight: 600 }}>{sym}{t.amount?.toLocaleString(undefined, { maximumFractionDigits: 0 })}</span>
-                        <div style={{ fontSize: '0.71rem', color: 'var(--text-muted)' }}>pool balance</div></>
+                        <div style={{ fontSize: '0.71rem', color: 'var(--text-muted)' }}>
+                          {reinvestMode ? (t.action === 'DEPLOY' ? '已纳入复投' : '目标留存') : '保留在钱包，不放入'}
+                        </div></>
                       ) : (
                         <>{sym}{t.amount?.toLocaleString()}
                         {t.currency !== 'USD' && t.amount_usd && <div style={{ fontSize: '0.71rem', color: 'var(--text-muted)' }}>≈ ${t.amount_usd?.toLocaleString()}</div>}</>
@@ -359,8 +496,14 @@ const RebalanceModal = ({
                   </tr>
                 );
               })}
-              {!rebalancePreview?.trades?.length && (
-                <tr><td colSpan="6" style={{ textAlign: 'center', padding: 40, color: 'var(--text-muted)' }}>✅ 组合已完全平衡，无需交易</td></tr>
+              {!hasAssetTrades && (
+                <tr>
+                  <td colSpan="6" style={{ textAlign: 'center', padding: 28, color: 'var(--text-muted)' }}>
+                    {!reinvestMode && rebalancePreview.total_cash_base > 0
+                      ? '✅ 现有持仓已平衡（分红现金保留在钱包，无需交易）'
+                      : '✅ 组合已完全平衡，无需交易'}
+                  </td>
+                </tr>
               )}
             </tbody>
           </table>
@@ -373,7 +516,12 @@ const RebalanceModal = ({
           >
             ← 返回修改目标
           </button>
-          <button className="create-btn" style={{ flex: 2 }} onClick={handleRebalanceExecute} disabled={!rebalancePreview?.trades?.filter(t => !t.is_cash).length}>
+          <button
+            className="create-btn"
+            style={{ flex: 2, opacity: !hasAssetTrades || rebalanceRefreshing ? 0.5 : 1 }}
+            onClick={handleRebalanceExecute}
+            disabled={!hasAssetTrades || rebalanceRefreshing}
+          >
             ✓ 确认并执行交易
           </button>
           <button className="create-btn cancel" style={{ flex: 1 }} onClick={() => setShowRebalanceModal(false)}>✕ 取消</button>

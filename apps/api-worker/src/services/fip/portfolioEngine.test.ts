@@ -342,4 +342,175 @@ describe("PortfolioEngine.applyDividends", () => {
     expect(nav.details.some((d) => d.isin.startsWith("CASH_"))).toBe(false);
     expect(nav.wallet_balance).toBe(0);
   });
+
+  it("再平衡预览区分「分红再放入(reinvestDividends=true)」与「分红不放入(reinvestDividends=false)」", async () => {
+    vi.mocked(dataProvider.getHistoricalPrice).mockResolvedValue(100);
+    const engine = makeEngine(
+      [
+        tx("2024-01-01", "CASH_USD", "CASH_IN", 1, 10000),
+        tx("2024-01-01", "AAA", "BUY", 60, 100), // $6,000
+        tx("2024-01-01", "BBB", "BUY", 40, 100), // $4,000
+        tx("2024-03-01", "AAA", "DIV_CASH", 1, 1000), // +$1,000 现金分红
+      ],
+      { target_allocations: { AAA: 0.5, BBB: 0.5 } }
+    );
+    vi.spyOn(engine, "getDividendDetails").mockResolvedValue([
+      div("2024-03-01", "AAA", 1000, 1, "Recorded"),
+    ]);
+
+    // 1. 分红再放入：总净值 $11,000 (AAA $6,000 + BBB $4,000 + 现金 $1,000) -> 各 $5,500
+    const withDiv = await engine.getRebalancePreview("2024-06-01", {
+      wrapperType: "AIA_TMP2",
+      reinvestDividends: true,
+    });
+    expect(withDiv.reinvest_dividends).toBe(true);
+    expect(withDiv.total_nav_base).toBe(11000);
+    expect(withDiv.total_assets_base).toBe(10000);
+    expect(withDiv.total_cash_base).toBe(1000);
+    expect(withDiv.rebalance_base).toBe(11000);
+    expect(withDiv.retained_cash_base).toBe(0);
+
+    const sellA1 = withDiv.trades.find((t) => t.isin === "AAA");
+    const buyB1 = withDiv.trades.find((t) => t.isin === "BBB");
+    const cashRow1 = withDiv.trades.find((t) => t.is_cash);
+    expect(sellA1?.action).toBe("SELL");
+    expect(sellA1?.amount).toBe(500);
+    expect(buyB1?.action).toBe("BUY");
+    expect(buyB1?.amount).toBe(1500);
+    expect(cashRow1?.action).toBe("DEPLOY");
+
+    // 2. 分红不放入：仅对现有持仓 $10,000 再平衡 -> 各 $5,000，现金 $1,000 留在钱包
+    const withoutDiv = await engine.getRebalancePreview("2024-06-01", {
+      wrapperType: "AIA_TMP2",
+      reinvestDividends: false,
+    });
+    expect(withoutDiv.reinvest_dividends).toBe(false);
+    expect(withoutDiv.total_nav_base).toBe(11000);
+    expect(withoutDiv.total_assets_base).toBe(10000);
+    expect(withoutDiv.total_cash_base).toBe(1000);
+    expect(withoutDiv.rebalance_base).toBe(10000);
+    expect(withoutDiv.retained_cash_base).toBe(1000);
+
+    const sellA2 = withoutDiv.trades.find((t) => t.isin === "AAA");
+    const buyB2 = withoutDiv.trades.find((t) => t.isin === "BBB");
+    const cashRow2 = withoutDiv.trades.find((t) => t.is_cash);
+    expect(sellA2?.action).toBe("SELL");
+    expect(sellA2?.amount).toBe(1000);
+    expect(sellA2?.current_weight).toBe(60);
+    expect(buyB2?.action).toBe("BUY");
+    expect(buyB2?.amount).toBe(1000);
+    expect(buyB2?.current_weight).toBe(40);
+    expect(cashRow2?.action).toBe("HOLD");
+    expect(cashRow2?.target_weight).toBe(cashRow2?.current_weight);
+  });
+
+  it("持仓已平衡但有分红现金时：再放入会买入两只基金，不放入则无需交易", async () => {
+    vi.mocked(dataProvider.getHistoricalPrice).mockResolvedValue(100);
+    const engine = makeEngine(
+      [
+        tx("2024-01-01", "CASH_USD", "CASH_IN", 1, 10000),
+        tx("2024-01-01", "AAA", "BUY", 50, 100), // $5,000
+        tx("2024-01-01", "BBB", "BUY", 50, 100), // $5,000
+        tx("2024-03-01", "AAA", "DIV_CASH", 1, 1000), // +$1,000 现金分红
+      ],
+      { target_allocations: { AAA: 0.5, BBB: 0.5 } }
+    );
+    vi.spyOn(engine, "getDividendDetails").mockResolvedValue([
+      div("2024-03-01", "AAA", 1000, 1, "Recorded"),
+    ]);
+
+    const withDiv = await engine.getRebalancePreview("2024-06-01", {
+      wrapperType: "AIA_TMP2",
+      reinvestDividends: true,
+    });
+    const assetTradesWith = withDiv.trades.filter((t) => !t.is_cash);
+    expect(assetTradesWith).toHaveLength(2);
+    expect(assetTradesWith.every((t) => t.action === "BUY" && t.amount === 500)).toBe(true);
+
+    const withoutDiv = await engine.getRebalancePreview("2024-06-01", {
+      wrapperType: "AIA_TMP2",
+      reinvestDividends: false,
+    });
+    expect(withoutDiv.trades.filter((t) => !t.is_cash)).toHaveLength(0);
+    expect(withoutDiv.trades.find((t) => t.is_cash)?.action).toBe("HOLD");
+  });
+
+  it("executeRebalance(reinvestDividends=false) 记账后保留分红现金在钱包且持仓对齐目标", async () => {
+    vi.mocked(dataProvider.getHistoricalPrice).mockResolvedValue(100);
+    const insertedRows: Transaction[] = [];
+    const mockDb = {
+      prepare: (sql: string) => ({
+        bind: (...args: unknown[]) => ({
+          sql,
+          args,
+          first: async () => null,
+          all: async () => ({ results: [] }),
+          run: async () => ({ meta: { changes: 0 } }),
+        }),
+      }),
+      batch: async (stmts: Array<{ sql: string; args: unknown[] }>) => {
+        for (const st of stmts) {
+          if (st.sql.includes("INSERT INTO transactions")) {
+            insertedRows.push({
+              date: String(st.args[1]),
+              isin: String(st.args[2]),
+              type: String(st.args[3]),
+              shares: Number(st.args[4]),
+              price: Number(st.args[5]),
+            });
+          }
+        }
+        return [];
+      },
+    } as unknown as D1Database;
+
+    const engine = makeEngine(
+      [
+        tx("2024-01-01", "CASH_USD", "CASH_IN", 1, 10000),
+        tx("2024-01-01", "AAA", "BUY", 60, 100),
+        tx("2024-01-01", "BBB", "BUY", 40, 100),
+        tx("2024-03-01", "AAA", "DIV_CASH", 1, 1000),
+      ],
+      { target_allocations: { AAA: 0.5, BBB: 0.5 } }
+    );
+    engine.db = mockDb;
+    vi.spyOn(engine, "getDividendDetails").mockResolvedValue([
+      div("2024-03-01", "AAA", 1000, 1, "Recorded"),
+    ]);
+
+    const res = await engine.executeRebalance("2024-06-01", {
+      wrapperType: "AIA_TMP2",
+      reinvestDividends: false,
+    });
+    expect(res.inserted).toBe(2);
+    expect(res.reinvest_dividends).toBe(false);
+
+    engine.transactions.push(...insertedRows);
+    const after = await engine.getCurrentPortfolio("2024-06-01");
+    expect(after.portfolio.AAA.shares).toBe(50);
+    expect(after.portfolio.BBB.shares).toBe(50);
+    expect(after.cashBalances.CASH_USD).toBeCloseTo(1000, 6);
+  });
+
+  it("getCurrentWeights 返回持仓总额、钱包现金总额、基准币种与分红策略", async () => {
+    vi.mocked(dataProvider.getHistoricalPrice).mockResolvedValue(100);
+    const engine = makeEngine(
+      [
+        tx("2024-01-01", "CASH_USD", "CASH_IN", 1, 10000),
+        tx("2024-01-01", "AAA", "BUY", 60, 100),
+        tx("2024-01-01", "BBB", "BUY", 40, 100),
+        tx("2024-03-01", "AAA", "DIV_CASH", 1, 1000),
+      ],
+      { base_currency: "USD", dividend_strategy: "CASH" }
+    );
+    vi.spyOn(engine, "getDividendDetails").mockResolvedValue([
+      div("2024-03-01", "AAA", 1000, 1, "Recorded"),
+    ]);
+
+    const cur = await engine.getCurrentWeights("2024-06-01");
+    expect(cur.base_currency).toBe("USD");
+    expect(cur.dividend_strategy).toBe("CASH");
+    expect(cur.total_assets_base).toBe(10000);
+    expect(cur.total_cash_base).toBe(1000);
+  });
 });

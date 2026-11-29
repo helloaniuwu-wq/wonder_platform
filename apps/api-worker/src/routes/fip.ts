@@ -1001,29 +1001,45 @@ fipRouter.get("/portfolios/current_weights/:id", async (c) => {
   return c.json(await engine.getCurrentWeights(c.req.query("as_of_date") || undefined));
 });
 
+async function resolveRebalanceWrapperType(
+  db: D1Database,
+  portfolioId: number,
+  explicit?: string
+): Promise<"AIA_TMP2" | "BROKER_ETF" | "HYBRID" | undefined> {
+  if (explicit === "AIA_TMP2" || explicit === "BROKER_ETF" || explicit === "HYBRID") {
+    return explicit;
+  }
+  try {
+    const cfg = await db
+      .prepare("SELECT wrapper_type FROM portfolio_monitoring_config WHERE portfolio_id = ?")
+      .bind(portfolioId)
+      .first<{ wrapper_type: string }>();
+    if (cfg?.wrapper_type === "AIA_TMP2" || cfg?.wrapper_type === "BROKER_ETF" || cfg?.wrapper_type === "HYBRID") {
+      return cfg.wrapper_type;
+    }
+  } catch {
+    // ignore if table not migrated
+  }
+  return undefined;
+}
+
 fipRouter.get("/portfolios/rebalance/preview/:id", async (c) => {
   const id = parseInt(c.req.param("id"), 10);
   await assertPortfolioRead(c, id);
   const engine = new PortfolioEngine(c.env.DB, id);
   await engine.init();
-  const wrapperQuery = c.req.query("wrapper_type");
-  let wrapperType: "AIA_TMP2" | "BROKER_ETF" | "HYBRID" | undefined =
-    wrapperQuery === "AIA_TMP2" || wrapperQuery === "BROKER_ETF" || wrapperQuery === "HYBRID"
-      ? wrapperQuery
-      : undefined;
-  if (!wrapperType) {
-    try {
-      const cfg = await c.env.DB.prepare("SELECT wrapper_type FROM portfolio_monitoring_config WHERE portfolio_id = ?")
-        .bind(id)
-        .first<{ wrapper_type: string }>();
-      if (cfg?.wrapper_type === "AIA_TMP2" || cfg?.wrapper_type === "BROKER_ETF" || cfg?.wrapper_type === "HYBRID") {
-        wrapperType = cfg.wrapper_type;
-      }
-    } catch {
-      // ignore if table not migrated
-    }
-  }
-  return c.json(await engine.getRebalancePreview(c.req.query("as_of_date") || undefined, { wrapperType }));
+  const wrapperType = await resolveRebalanceWrapperType(c.env.DB, id, c.req.query("wrapper_type"));
+  const qReinvest = c.req.query("reinvest_dividends");
+  const reinvestDividends =
+    qReinvest === undefined || qReinvest === ""
+      ? true
+      : qReinvest !== "false" && qReinvest !== "0";
+  return c.json(
+    await engine.getRebalancePreview(c.req.query("as_of_date") || undefined, {
+      wrapperType,
+      reinvestDividends,
+    })
+  );
 });
 
 fipRouter.post("/portfolios/rebalance/:id", async (c) => {
@@ -1033,8 +1049,12 @@ fipRouter.post("/portfolios/rebalance/:id", async (c) => {
   const body = await c.req.json<any>().catch(() => ({}));
   const engine = new PortfolioEngine(c.env.DB, id);
   await engine.init();
+  const wrapperType = await resolveRebalanceWrapperType(c.env.DB, id, body?.wrapper_type);
+  const reinvestDividends =
+    body?.reinvest_dividends === undefined ? true : Boolean(body.reinvest_dividends);
   const result = await engine.executeRebalance(body?.as_of_date || undefined, {
-    wrapperType: body?.wrapper_type,
+    wrapperType,
+    reinvestDividends,
     batchId: body?.batch_id,
     notes: body?.notes,
   });
@@ -1043,7 +1063,11 @@ fipRouter.post("/portfolios/rebalance/:id", async (c) => {
     action: "portfolio.rebalance",
     resourceType: "portfolio",
     resourceId: id,
-    detail: { as_of_date: body?.as_of_date || null, batch_id: result.batch_id },
+    detail: {
+      as_of_date: body?.as_of_date || null,
+      batch_id: result.batch_id,
+      reinvest_dividends: reinvestDividends,
+    },
   });
   return c.json({ status: "success", ...result });
 });

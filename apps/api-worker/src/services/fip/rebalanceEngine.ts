@@ -819,7 +819,11 @@ export async function confirmRebalanceTicket(
   portfolioId: number,
   ticketId: string,
   user: { id: string; role: string },
-  overrides?: { proposed_allocations?: Record<string, number>; as_of_date?: string }
+  overrides?: {
+    proposed_allocations?: Record<string, number>;
+    as_of_date?: string;
+    reinvest_dividends?: boolean;
+  }
 ) {
   const row = await db
     .prepare("SELECT * FROM portfolio_rebalance_tickets WHERE id = ? AND portfolio_id = ?")
@@ -857,6 +861,7 @@ export async function confirmRebalanceTicket(
     wrapperType,
     batchId: row.batch_id,
     notes: JSON.stringify({ ticket_id: ticketId, wrapper_type: wrapperType, trigger: row.trigger_reason }),
+    reinvestDividends: overrides?.reinvest_dividends,
   });
 
   const nowIso = new Date().toISOString();

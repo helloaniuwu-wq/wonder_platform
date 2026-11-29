@@ -1149,7 +1149,8 @@ export class PortfolioEngine {
 
   /** 再平衡 Step 1：按指定日期（或实时）返回各持仓的市值与权重 */
   async getCurrentWeights(asOfDate?: string) {
-    const { portfolio } = await this.getCurrentPortfolio(asOfDate);
+    const { portfolio, cashBalances } = await this.getCurrentPortfolio(asOfDate);
+    const baseCcy = this.meta.base_currency || "USD";
     const rows: Array<{
       isin: string;
       name: string;
@@ -1160,6 +1161,7 @@ export class PortfolioEngine {
       weight_pct: number;
     }> = [];
     let total = 0;
+    let totalAssetsBase = 0;
 
     for (const [isin, data] of Object.entries(portfolio)) {
       if (isin.startsWith("CASH_") || data.shares <= 0) continue;
@@ -1168,8 +1170,10 @@ export class PortfolioEngine {
         : (await getMarketData(this.db, isin)).price;
       if (!(px > 0)) continue;
       const ccy = await resolveAssetCurrency(this.db, isin);
-      const fx = await getFxRate(this.db, ccy, "USD");
-      const mv = data.shares * px * fx;
+      const fxUsd = await getFxRate(this.db, ccy, "USD");
+      const fxBase = ccy === baseCcy ? 1 : await getFxRate(this.db, ccy, baseCcy);
+      const mv = data.shares * px * fxUsd;
+      const mvBase = data.shares * px * fxBase;
       const meta = await getAssetMetadata(this.db, isin);
       rows.push({
         isin,
@@ -1181,7 +1185,16 @@ export class PortfolioEngine {
         weight_pct: 0,
       });
       total += mv;
+      totalAssetsBase += mvBase;
     }
+
+    let totalCashBase = 0;
+    for (const [cIsin, bal] of Object.entries(cashBalances)) {
+      const ccy = cIsin.replace("CASH_", "");
+      const fxBase = ccy === baseCcy ? 1 : await getFxRate(this.db, ccy, baseCcy);
+      totalCashBase += bal * fxBase;
+    }
+
     for (const r of rows) {
       r.weight_pct = total > 0 ? Math.round((r.market_value_usd / total) * 10000) / 100 : 0;
     }
@@ -1189,17 +1202,22 @@ export class PortfolioEngine {
     return {
       weights: rows,
       total_nav_usd: Math.round(total * 100) / 100,
+      base_currency: baseCcy,
+      total_assets_base: Math.round(totalAssetsBase * 100) / 100,
+      total_cash_base: Math.round(totalCashBase * 100) / 100,
+      dividend_strategy: this.meta.dividend_strategy || "CASH",
       as_of_date: asOfDate || new Date().toISOString().slice(0, 10),
     };
   }
 
-  /** 再平衡 Step 2：按目标权重生成交易清单（支持 AIA 4位小数份额与 ETF 整手/现金缓冲） */
+  /** 再平衡 Step 2：按目标权重生成交易清单（支持 AIA 4位小数份额、ETF 整手/现金缓冲与分红复投开关） */
   async getRebalancePreview(
     asOfDate?: string,
     options?: {
       wrapperType?: "AIA_TMP2" | "BROKER_ETF" | "HYBRID";
       cashBufferPct?: number;
       lotSizes?: Record<string, number>;
+      reinvestDividends?: boolean;
     }
   ) {
     const targets = this.meta.target_allocations || {};
@@ -1207,15 +1225,20 @@ export class PortfolioEngine {
     const dateStr = asOfDate || new Date().toISOString().slice(0, 10);
     const wrapperType = options?.wrapperType || "AIA_TMP2";
     const cashBufferPct = options?.cashBufferPct ?? (wrapperType === "BROKER_ETF" ? 0.015 : 0);
+    const reinvestDividends = options?.reinvestDividends ?? true;
     const empty = {
       trades: [] as any[],
       as_of_date: dateStr,
       base_currency: baseCcy,
       wrapper_type: wrapperType,
+      reinvest_dividends: reinvestDividends,
       total_nav_usd: 0,
       total_nav_base: 0,
+      total_assets_base: 0,
       total_cash_usd: 0,
       total_cash_base: 0,
+      rebalance_base: 0,
+      retained_cash_base: 0,
       cash_pct: 0,
     };
     if (Object.keys(targets).length === 0) return empty;
@@ -1265,8 +1288,18 @@ export class PortfolioEngine {
       ...Object.keys(portfolio).filter((i) => !i.startsWith("CASH_") && portfolio[i].shares > 0),
     ]);
 
-    // 先处理 SELL 再评估可用现金（BROKER_ETF 模式保留现金缓冲 + 港股整手约束）
-    const effectiveDeployBudget = Math.max(0, totalValue * (1 - cashBufferPct));
+    // 区分「分红再放入（复投）」与「分红不放入（仅调整现有持仓，现金/分红保留在钱包）」
+    const positiveCashBase = Math.max(0, totalCashBase);
+    const rebalanceBase = reinvestDividends ? totalValue : totalAssets;
+    let effectiveDeployBudget: number;
+    if (reinvestDividends) {
+      effectiveDeployBudget = Math.max(0, totalValue * (1 - cashBufferPct));
+    } else {
+      const extraBufferNeeded = Math.max(0, totalValue * cashBufferPct - positiveCashBase);
+      effectiveDeployBudget = Math.max(0, totalAssets - extraBufferNeeded);
+    }
+
+    const weightDenom = reinvestDividends ? totalValue : totalAssets > 0 ? totalAssets : totalValue;
     const trades: any[] = [];
     for (const isin of allIsins) {
       const tw = normTarget(targets[isin]);
@@ -1306,7 +1339,7 @@ export class PortfolioEngine {
         currency: ccy,
         amount: Math.round(amount * 100) / 100,
         amount_usd: Math.round(amount * fx * 100) / 100,
-        current_weight: Math.round(((assetMv[isin] || 0) / totalValue) * 10000) / 100,
+        current_weight: weightDenom > 0 ? Math.round(((assetMv[isin] || 0) / weightDenom) * 10000) / 100 : 0,
         target_weight: Math.round(tw * 10000) / 100,
       });
     }
@@ -1317,18 +1350,23 @@ export class PortfolioEngine {
       return a.action === "SELL" ? -1 : 1;
     });
 
+    const deployedToAssets = effectiveDeployBudget * Math.min(1, targetSum);
+    const retainedCashBase = reinvestDividends
+      ? Math.max(0, totalValue - deployedToAssets)
+      : Math.max(0, totalCashBase + (totalAssets - deployedToAssets));
+
     trades.push({
       isin: `CASH_${baseCcy}`,
       name: `Cash & Equivalents (${baseCcy})`,
       is_cash: true,
-      action: cashTargetWeight > 0.01 ? "HOLD" : "DEPLOY",
+      action: !reinvestDividends || cashTargetWeight > 0.01 ? "HOLD" : "DEPLOY",
       shares: null,
       price: null,
       currency: baseCcy,
       amount: Math.round(totalCashBase * 100) / 100,
       amount_usd: Math.round(totalCashBase * 100) / 100,
-      current_weight: Math.round((totalCashBase / totalValue) * 10000) / 100,
-      target_weight: Math.round(cashTargetWeight * 10000) / 100,
+      current_weight: totalValue > 0 ? Math.round((totalCashBase / totalValue) * 10000) / 100 : 0,
+      target_weight: totalValue > 0 ? Math.round((retainedCashBase / totalValue) * 10000) / 100 : 0,
     });
 
     return {
@@ -1336,24 +1374,39 @@ export class PortfolioEngine {
       as_of_date: dateStr,
       base_currency: baseCcy,
       wrapper_type: wrapperType,
+      reinvest_dividends: reinvestDividends,
       total_nav_usd: Math.round(totalValue * 100) / 100,
       total_nav_base: Math.round(totalValue * 100) / 100,
+      total_assets_base: Math.round(totalAssets * 100) / 100,
       total_cash_usd: Math.round(totalCashBase * 100) / 100,
       total_cash_base: Math.round(totalCashBase * 100) / 100,
-      cash_pct: Math.round((totalCashBase / totalValue) * 10000) / 100,
+      rebalance_base: Math.round(rebalanceBase * 100) / 100,
+      retained_cash_base: Math.round(retainedCashBase * 100) / 100,
+      cash_pct: totalValue > 0 ? Math.round((totalCashBase / totalValue) * 10000) / 100 : 0,
     };
   }
 
   /** 再平衡执行：只写 BUY/SELL 并附带统一 batch_id，同时清理统计缓存 */
   async executeRebalance(
     asOfDate?: string,
-    options?: { wrapperType?: "AIA_TMP2" | "BROKER_ETF" | "HYBRID"; batchId?: string; notes?: string }
+    options?: {
+      wrapperType?: "AIA_TMP2" | "BROKER_ETF" | "HYBRID";
+      batchId?: string;
+      notes?: string;
+      reinvestDividends?: boolean;
+    }
   ) {
-    const preview = await this.getRebalancePreview(asOfDate, { wrapperType: options?.wrapperType });
+    const reinvestDividends = options?.reinvestDividends ?? true;
+    const preview = await this.getRebalancePreview(asOfDate, {
+      wrapperType: options?.wrapperType,
+      reinvestDividends,
+    });
     const dateStr = asOfDate || new Date().toISOString().slice(0, 10);
     const batchId =
       options?.batchId || `reb_${dateStr.replace(/-/g, "")}_${crypto.randomUUID().slice(0, 8)}`;
-    const notesStr = options?.notes || `Rebalance (${preview.wrapper_type || "AIA_TMP2"})`;
+    const notesStr =
+      options?.notes ||
+      `Rebalance (${preview.wrapper_type || "AIA_TMP2"}, ${reinvestDividends ? "Reinvest Div" : "Exclude Div"})`;
     const tradeRows = preview.trades.filter((t) => !t.is_cash && t.shares != null && t.price != null);
 
     if (tradeRows.length > 0) {
@@ -1380,6 +1433,11 @@ export class PortfolioEngine {
     }
 
     await PortfolioEngine.clearStatsCache(this.db, this.portfolioId);
-    return { inserted: tradeRows.length, date: dateStr, batch_id: batchId };
+    return {
+      inserted: tradeRows.length,
+      date: dateStr,
+      batch_id: batchId,
+      reinvest_dividends: reinvestDividends,
+    };
   }
 }

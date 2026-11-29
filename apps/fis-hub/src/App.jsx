@@ -128,6 +128,10 @@ function App() {
     setRebalanceDate,
     rebalanceDraftTargets,
     setRebalanceDraftTargets,
+    rebalanceReinvestDiv,
+    setRebalanceReinvestDiv,
+    rebalanceRefreshing,
+    handleRebalanceToggleReinvest,
     undoConfirmOpen,
     setUndoConfirmOpen,
     handleUndoRebalance,
@@ -1406,6 +1410,9 @@ function App() {
         rebalancePreview={rebalancePreview} setRebalancePreview={setRebalancePreview}
         rebalanceDate={rebalanceDate} setRebalanceDate={setRebalanceDate}
         rebalanceDraftTargets={rebalanceDraftTargets} setRebalanceDraftTargets={setRebalanceDraftTargets}
+        rebalanceReinvestDiv={rebalanceReinvestDiv} setRebalanceReinvestDiv={setRebalanceReinvestDiv}
+        rebalanceRefreshing={rebalanceRefreshing}
+        handleRebalanceToggleReinvest={handleRebalanceToggleReinvest}
         handleRebalanceSaveAndCalc={handleRebalanceSaveAndCalc}
         handleRebalanceExecute={handleRebalanceExecute}
         portfolioId={activeId}

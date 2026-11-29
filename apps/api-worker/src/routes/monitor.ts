@@ -335,6 +335,8 @@ monitorRouter.post("/portfolios/:id/tickets/:ticketId/confirm", async (c) => {
     const res = await confirmRebalanceTicket(c.env.DB, id, ticketId, user, {
       proposed_allocations: body?.proposed_allocations,
       as_of_date: body?.as_of_date,
+      reinvest_dividends:
+        body?.reinvest_dividends === undefined ? undefined : Boolean(body.reinvest_dividends),
     });
     return c.json(res);
   } catch (err: any) {

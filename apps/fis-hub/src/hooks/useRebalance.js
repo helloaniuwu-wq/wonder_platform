@@ -11,6 +11,8 @@ export function useRebalance({ activeId, setData, setHistoryData, setLoading, se
   const [rebalancePreview, setRebalancePreview] = useState(null);
   const [rebalanceDate, setRebalanceDate] = useState(new Date().toISOString().split('T')[0]);
   const [rebalanceDraftTargets, setRebalanceDraftTargets] = useState({}); // editable in modal Step 1
+  const [rebalanceReinvestDiv, setRebalanceReinvestDiv] = useState(true);
+  const [rebalanceRefreshing, setRebalanceRefreshing] = useState(false);
 
   // ── Undo Confirm Dialog State ────────────────────────────────────────────
   const [undoConfirmOpen, setUndoConfirmOpen] = useState(false);
@@ -37,6 +39,16 @@ export function useRebalance({ activeId, setData, setHistoryData, setLoading, se
     }
   };
 
+  const fetchRebalancePreview = async (reinvestFlag) => {
+    const params = new URLSearchParams();
+    if (rebalanceDate) params.set('as_of_date', rebalanceDate);
+    params.set('reinvest_dividends', reinvestFlag ? 'true' : 'false');
+    const res = await apiFetch(`/api/portfolios/rebalance/preview/${activeId}?${params}`);
+    const json = await res.json();
+    setRebalancePreview(json);
+    return json;
+  };
+
   // Step 1: Open modal and load current target_allocations into draft editor
   const handleRebalancePreview = async () => {
     if (!activeId) return;
@@ -45,6 +57,10 @@ export function useRebalance({ activeId, setData, setHistoryData, setLoading, se
       const pfRes = await apiFetch(`/api/portfolios/${activeId}`);
       const pfData = await pfRes.json();
       const savedTargets = pfData.target_allocations || {};
+      const defaultReinvest = ['REINVEST', 'DRIP'].includes(
+        String(pfData.dividend_strategy || '').toUpperCase()
+      );
+      setRebalanceReinvestDiv(defaultReinvest);
       setRebalanceDraftTargets(savedTargets);
       setRebalancePreview(null); // reset preview so modal starts on Step 1
       setShowRebalanceModal(true);
@@ -54,7 +70,7 @@ export function useRebalance({ activeId, setData, setHistoryData, setLoading, se
   };
 
   // Step 2: Save new targets to DB, then fetch fresh preview
-  const handleRebalanceSaveAndCalc = async (draftTargets) => {
+  const handleRebalanceSaveAndCalc = async (draftTargets, reinvestOverride = rebalanceReinvestDiv) => {
     if (!activeId) return;
     // 1. Persist the edited targets
     await apiFetch(`/api/portfolios/${activeId}`, {
@@ -62,15 +78,25 @@ export function useRebalance({ activeId, setData, setHistoryData, setLoading, se
       body: { target_allocations: draftTargets }
     });
     // 2. Fetch the preview with updated targets
-    const params = new URLSearchParams();
-    if (rebalanceDate) params.set('as_of_date', rebalanceDate);
-    const res = await apiFetch(`/api/portfolios/rebalance/preview/${activeId}?${params}`);
-    const json = await res.json();
-    setRebalancePreview(json);
+    await fetchRebalancePreview(reinvestOverride);
     // Also sync compTargets so composition modal stays consistent
     setCompTargets(draftTargets);
   };
 
+  const handleRebalanceToggleReinvest = async (nextVal) => {
+    const flag = Boolean(nextVal);
+    setRebalanceReinvestDiv(flag);
+    if (rebalancePreview !== null && activeId) {
+      setRebalanceRefreshing(true);
+      try {
+        await fetchRebalancePreview(flag);
+      } catch (e) {
+        console.error(e);
+      } finally {
+        setRebalanceRefreshing(false);
+      }
+    }
+  };
 
   const handleRebalanceExecute = async () => {
     setLoading(true);
@@ -78,7 +104,10 @@ export function useRebalance({ activeId, setData, setHistoryData, setLoading, se
     try {
       const rbRes = await apiFetch(`/api/portfolios/rebalance/${activeId}`, {
         method: 'POST',
-        body: { as_of_date: rebalanceDate || null }
+        body: {
+          as_of_date: rebalanceDate || null,
+          reinvest_dividends: rebalanceReinvestDiv,
+        }
       });
       if (!rbRes.ok) {
         const err = await rbRes.json().catch(() => ({ detail: 'Unknown server error' }));
@@ -103,6 +132,10 @@ export function useRebalance({ activeId, setData, setHistoryData, setLoading, se
     setRebalanceDate,
     rebalanceDraftTargets,
     setRebalanceDraftTargets,
+    rebalanceReinvestDiv,
+    setRebalanceReinvestDiv,
+    rebalanceRefreshing,
+    handleRebalanceToggleReinvest,
     undoConfirmOpen,
     setUndoConfirmOpen,
     handleUndoRebalance,
