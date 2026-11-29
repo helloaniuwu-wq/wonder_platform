@@ -374,6 +374,7 @@ const StrategyLabView = ({
                     display: 'flex',
                     flexDirection: 'column',
                     gap: '8px',
+                    minWidth: 0,
                   }}
                 >
                   <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: '10px' }}>

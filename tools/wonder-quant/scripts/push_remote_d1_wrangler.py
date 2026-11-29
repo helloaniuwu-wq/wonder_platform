@@ -126,7 +126,7 @@ def main() -> int:
             "asset_class=excluded.asset_class, ilas_platform=excluded.ilas_platform, currency=excluded.currency, "
             "risk_class=COALESCE(excluded.risk_class, wq_funds.risk_class), "
             "morningstar_stars=COALESCE(excluded.morningstar_stars, wq_funds.morningstar_stars), "
-            "fee_pct=excluded.fee_pct, role=COALESCE(excluded.role, wq_funds.role), "
+            "fee_pct=COALESCE(excluded.fee_pct, wq_funds.fee_pct), role=COALESCE(excluded.role, wq_funds.role), "
             "fit_plans_json=excluded.fit_plans_json, tags_json=excluded.tags_json, "
             "commentary=COALESCE(excluded.commentary, wq_funds.commentary), "
             "twin_code=COALESCE(excluded.twin_code, wq_funds.twin_code), is_distributing=excluded.is_distributing, "

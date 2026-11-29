@@ -1026,8 +1026,21 @@ export async function getDividendMetrics(
   isin: string
 ): Promise<DividendMetrics> {
   try {
+    const upper = isin.toUpperCase().trim();
+    if (upper === "BOXX") {
+      return { trailing_sum: 0, next_date: null, next_amount: null };
+    }
     // 0. Check Wonder Quant pre-computed TTM dividend yield (guarded < 0.20) or sanitized series dividends
     const qFund = await resolveQuantFund(db, isin);
+    if (
+      qFund &&
+      !qFund.is_distributing &&
+      /(Acc|Accumulat|累積|累积|不派息)/i.test(
+        `${qFund.name || ""} ${qFund.commentary || ""} ${(qFund.tags || []).join(" ")}`
+      )
+    ) {
+      return { trailing_sum: 0, next_date: null, next_amount: null };
+    }
     if (
       qFund &&
       qFund.latest_nav &&

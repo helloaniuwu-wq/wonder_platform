@@ -35,17 +35,52 @@ slug_overrides:
   Z29_F:
     code: Z29
     aia_code: Z29
+    isin: LU2621530885
+    yahoo_ticker: 0P0001R1D3  # LU2621530885 (Capital Group GlbCrpBd LUX Bfdm USD)
     twin_code: CG9
     is_distributing: true
+  CG9_F:
+    code: CG9
+    aia_code: CG9
+    isin: LU1746179297
+    yahoo_ticker: 0P0001CP1R  # LU1746179297 (Capital Group GlbCrpBd LUX B Acc USD)
+    twin_code: Z29
+    is_distributing: false
   Z07_F:
     is_distributing: true
   Z08_F:
     yahoo_ticker: 0P00016QJW  # LU1282649901
     is_distributing: true
   Z12_F:
+    code: Z12
+    aia_code: Z12
+    isin: LU1128926489
+    yahoo_ticker: 0P00015539  # LU1128926489 (JPM Income A (mth) USD)
+    twin_code: F16
+    is_distributing: true
+  F16_F:
+    code: F16
+    aia_code: F16
+    isin: LU1041599405
+    yahoo_ticker: 0P000136OF  # LU1041599405 (JPM Income A (acc) USD)
+    twin_code: Z12
+    is_distributing: false
+  C09_F:
+    code: C09
+    aia_code: C09
+    isin: LU0566480116
+    twin_code: Z69
+    is_distributing: false
+  Z69_F:
+    code: Z69
+    aia_code: Z69
+    isin: LU3146952240
+    yahoo_ticker: 0P0001X981  # LU3146952240 (abrdn EM Corp Bond A Fixed MIncA USD)
+    twin_code: C09
     is_distributing: true
   Z36_F:
-    yahoo_ticker: 0P00000SBX  # LU1882441907
+    isin: LU2585852598
+    yahoo_ticker: 0P0001QUBW  # LU2585852598 (Amundi Fds US S/T Bond A2 USD MTD3 D)
     is_distributing: true
   Z22_F:
     code: Z22

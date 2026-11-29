@@ -1050,7 +1050,16 @@ const AdvisoryView = ({
                       setExtraNotes((prev) => (prev ? `${prev}；\n${textToAdd}` : textToAdd));
                     }}
                     className="action-btn-secondary"
-                    style={{ fontSize: '0.72rem', padding: '3px 9px', borderRadius: '4px' }}
+                    style={{
+                      fontSize: '0.72rem',
+                      padding: '4px 10px',
+                      borderRadius: '4px',
+                      whiteSpace: 'normal',
+                      textAlign: 'left',
+                      maxWidth: '100%',
+                      height: 'auto',
+                      lineHeight: 1.45,
+                    }}
                   >
                     ＋ {isEn ? tag.en : tag.zh}
                   </button>

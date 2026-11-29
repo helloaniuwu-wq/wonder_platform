@@ -304,7 +304,11 @@ def load_catalog(
 
             if aia_code and aia_code in tmp2_by_code:
                 t2 = tmp2_by_code[aia_code]
-                isin = isin or (str(t2.get("ISIN") or "").strip().upper() or None)
+                t2_isin = str(t2.get("ISIN") or "").strip().upper() or None
+                if not ov.get("isin") and t2_isin:
+                    isin = t2_isin
+                else:
+                    isin = isin or t2_isin
                 cn_ccy = str(t2.get("currency") or "").strip()
                 if not ov.get("currency") and cn_ccy in CURRENCY_CN_MAP:
                     currency = CURRENCY_CN_MAP[cn_ccy]

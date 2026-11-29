@@ -177,7 +177,7 @@ def main() -> int:
               currency = excluded.currency,
               risk_class = COALESCE(excluded.risk_class, wq_funds.risk_class),
               morningstar_stars = COALESCE(excluded.morningstar_stars, wq_funds.morningstar_stars),
-              fee_pct = excluded.fee_pct,
+              fee_pct = COALESCE(excluded.fee_pct, wq_funds.fee_pct),
               role = COALESCE(excluded.role, wq_funds.role),
               fit_plans_json = excluded.fit_plans_json,
               tags_json = excluded.tags_json,

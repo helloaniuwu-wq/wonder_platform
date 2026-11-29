@@ -262,7 +262,11 @@ export function classifyAsset(isin: string, name?: string, meta?: any): AssetCla
   const metaClass = String(meta?.asset_class || "").toLowerCase().trim();
 
   // 1. 结构化类别优先（quantMetaMap / 基金库已标注类型）
-  if (metaClass === "cash" || upper.startsWith("CASH_") || ["BIL", "SGOV", "SHV", "ICSH", "GBIL"].includes(upper)) {
+  if (
+    metaClass === "cash" ||
+    upper.startsWith("CASH_") ||
+    ["BIL", "SGOV", "SHV", "ICSH", "GBIL", "BOXX", "USFR", "TFLO"].includes(upper)
+  ) {
     return CMA_PRIORS.CASH_EQUIVALENTS;
   }
   if (metaClass === "reit" || ["VNQ", "SCHH", "IYR", "XLRE", "REM"].includes(upper) || nameUpper.includes("REIT") || rawName.includes("房地产")) {
@@ -285,13 +289,17 @@ export function classifyAsset(isin: string, name?: string, meta?: any): AssetCla
   const isBondType =
     metaClass.includes("bond") ||
     metaClass.includes("fixed_income") ||
+    metaClass.includes("固定收益") ||
+    metaClass.includes("债") ||
     nameUpper.includes("BOND") ||
     nameUpper.includes("TREASURY") ||
     nameUpper.includes("FIXED INCOME") ||
+    nameUpper.includes("INCOME ETF") ||
     rawName.includes("债券") ||
     rawName.includes("国债") ||
     rawName.includes("信用债") ||
-    rawName.includes("固收");
+    rawName.includes("固收") ||
+    rawName.includes("固定收益");
 
   const isHighYield =
     ["HYG", "JNK", "USHY", "BKLN", "FALN", "ANGL"].includes(upper) ||
@@ -661,13 +669,21 @@ export class StrategyLab {
 
       const qMeta = quantMetaMap[isin];
 
-      // 尝试获取资产名称与真实股息率
+      // 尝试获取资产名称与真实股息率（显式不派息 / 累积型基金强制为 0）
       let assetName = isin;
       let divYield = 0;
+      const isNonDistributing =
+        ["BOXX"].includes(isin.toUpperCase()) ||
+        (qMeta &&
+          (qMeta.is_distributing === false || qMeta.is_distributing === 0) &&
+          /(Acc|Accumulat|累積|累积|不派息)/i.test(
+            `${qMeta.name || ""} ${qMeta.commentary || ""} ${(qMeta.tags || []).join(" ")}`
+          ));
+
       try {
         const md = await getMarketData(this.db, isin);
         if (md && md.name) assetName = md.name;
-        if (md && md.price > 0) {
+        if (!isNonDistributing && md && md.price > 0) {
           const dm = await getDividendMetrics(this.db, isin);
           divYield = Math.max(0, Math.min(0.18, (dm.trailing_sum || 0) / md.price));
         }
@@ -676,7 +692,7 @@ export class StrategyLab {
       }
 
       // 若 Yahoo 未返回或为 0，优先回退到量化库实际维护的 div_yield_ttm
-      if (divYield === 0 && qMeta && typeof qMeta.div_yield_ttm === "number" && qMeta.div_yield_ttm > 0) {
+      if (!isNonDistributing && divYield === 0 && qMeta && typeof qMeta.div_yield_ttm === "number" && qMeta.div_yield_ttm > 0) {
         divYield = Math.max(0, Math.min(0.18, qMeta.div_yield_ttm));
       }
 
