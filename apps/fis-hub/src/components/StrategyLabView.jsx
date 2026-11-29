@@ -5,7 +5,7 @@ import {
   LineChart, Line, Area, ComposedChart, ReferenceLine, ScatterChart, Scatter, ZAxis
 } from 'recharts';
 import {
-  AlertTriangle, Database, HelpCircle, History, Info, Plus, Search, ShieldAlert, Target, Trash2, Zap, FileText, Bookmark, FilePlus, Save, FolderOpen, X, ArrowRight, Clock
+  AlertTriangle, Copy, Database, HelpCircle, History, Info, Plus, Search, ShieldAlert, Target, Trash2, Zap, FileText, Bookmark, FilePlus, Save, FolderOpen, X, ArrowRight, Clock
 } from 'lucide-react';
 import InsurancePlanPanel from './InsurancePlanPanel';
 import ILPConfigPanel from './ILPConfigPanel';
@@ -181,6 +181,10 @@ const StrategyLabView = ({
   ilpConfig, setIlpConfig,
   onOpenIlpEnrollmentModal,
   onXRayDataChange = null,
+  portfolios = [],
+  onCopyPortfolioToLab = null,
+  copiedPortfolioBanner = null,
+  setCopiedPortfolioBanner = null,
 }) => {
   const labMcSettings = rawLabMcSettings || {
     capital: 1000000,
@@ -205,6 +209,7 @@ const StrategyLabView = ({
   const [showDivDoc, setShowDivDoc] = React.useState(false);
   const [showDdDoc, setShowDdDoc] = React.useState(false);
   const [showSavedListModal, setShowSavedListModal] = React.useState(false);
+  const [showPortfolioPicker, setShowPortfolioPicker] = React.useState(false);
 
   // 套用经典组合：转成实验室模板（美股版）并关闭弹窗；applyLabTemplate 会同时切到自定义权重模式
   // 结果区展示哪些组合：自定义模式 = 自定义配置一列；自动优化模式 = 优化器给出的三个组合
@@ -356,6 +361,54 @@ const StrategyLabView = ({
               </button>
             </div>
           </div>
+
+          {copiedPortfolioBanner && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '10px',
+                padding: '9px 12px',
+                marginBottom: '14px',
+                borderRadius: '6px',
+                background: 'rgba(var(--accent-color-rgb), 0.08)',
+                border: '1px solid rgba(var(--accent-color-rgb), 0.35)',
+                fontSize: '0.8rem',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <Copy size={14} style={{ color: 'var(--accent-color)', flexShrink: 0 }} aria-hidden="true" />
+                <span>
+                  {lang === 'en' ? 'Copied from portfolio ' : '已从实盘组合 '}
+                  <strong style={{ color: 'var(--accent-color)' }}>{copiedPortfolioBanner.name}</strong>
+                  {lang === 'en'
+                    ? ` (${copiedPortfolioBanner.count} funds · ${copiedPortfolioBanner.source === 'target' ? t('lab.copiedTargetWeights') : t('lab.copiedActualWeights')} · ${copiedPortfolioBanner.baseCurrency})`
+                    : ` 复制 ${copiedPortfolioBanner.count} 只基金（${copiedPortfolioBanner.source === 'target' ? t('lab.copiedTargetWeights') : t('lab.copiedActualWeights')} · ${copiedPortfolioBanner.baseCurrency}），可直接微调权重或点击「运行优化」`}
+                </span>
+              </div>
+              {setCopiedPortfolioBanner && (
+                <button
+                  type="button"
+                  aria-label="Dismiss copied banner"
+                  onClick={() => setCopiedPortfolioBanner(null)}
+                  style={{
+                    background: 'transparent',
+                    border: 'none',
+                    color: 'var(--text-muted)',
+                    cursor: 'pointer',
+                    padding: '2px',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    minBlockSize: 'auto',
+                  }}
+                >
+                  <X size={14} aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          )}
 
           <div className="lab-asset-grid">
             {labIsins.map(isin => {
@@ -533,6 +586,78 @@ const StrategyLabView = ({
                 className="action-btn-secondary" style={{ fontSize: '0.76rem', padding: '4px 10px', borderStyle: 'dashed' }}>
                 {t('lab.classicMore')}
               </button>
+              {onCopyPortfolioToLab && portfolios.length > 0 && (
+                <div style={{ position: 'relative' }}>
+                  <button
+                    type="button"
+                    onClick={() => setShowPortfolioPicker((v) => !v)}
+                    className="action-btn-secondary"
+                    style={{
+                      fontSize: '0.76rem',
+                      padding: '4px 10px',
+                      borderColor: 'var(--accent-color)',
+                      color: 'var(--accent-color)',
+                    }}
+                  >
+                    <Copy size={13} aria-hidden="true" /> {t('lab.importFromPortfolio')}
+                  </button>
+                  {showPortfolioPicker && (
+                    <div
+                      style={{
+                        position: 'absolute',
+                        top: 'calc(100% + 6px)',
+                        left: 0,
+                        zIndex: 120,
+                        minWidth: '240px',
+                        maxWidth: '320px',
+                        maxHeight: '280px',
+                        overflowY: 'auto',
+                        background: 'var(--surface-elevated)',
+                        border: '1px solid var(--border-strong)',
+                        borderRadius: 'var(--card-radius)',
+                        boxShadow: 'var(--card-shadow)',
+                        padding: '6px',
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: '2px',
+                      }}
+                    >
+                      {portfolios.map((pf) => (
+                        <button
+                          key={pf.id}
+                          type="button"
+                          onClick={() => {
+                            setShowPortfolioPicker(false);
+                            onCopyPortfolioToLab({ portfolioId: pf.id, portfolio: pf });
+                          }}
+                          style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: '8px',
+                            padding: '8px 10px',
+                            background: 'transparent',
+                            border: 'none',
+                            borderRadius: '4px',
+                            color: 'var(--text-primary)',
+                            cursor: 'pointer',
+                            textAlign: 'left',
+                            fontSize: '0.82rem',
+                            minBlockSize: 'auto',
+                          }}
+                        >
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 600 }}>
+                            {pf.name}
+                          </span>
+                          <span style={{ fontSize: '0.7rem', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)', flexShrink: 0 }}>
+                            {pf.base_currency || 'USD'}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '14px', marginLeft: 'auto', flexWrap: 'wrap' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>

@@ -5,7 +5,7 @@ import {
   PieChart, Pie, Cell, AreaChart, Area, ComposedChart
 } from 'recharts';
 import {
-  Activity, ArrowUpRight, Briefcase, Calendar, Camera, DollarSign, Edit3, MoreHorizontal, Settings, TrendingUp, Undo2
+  Activity, ArrowUpRight, Briefcase, Calendar, Camera, Copy, DollarSign, Edit3, MoreHorizontal, Settings, TrendingUp, Undo2
 } from 'lucide-react';
 import { COLORS, fmtMoney, fmtAxis, fmtCompact, getCurrencySymbol } from '../utils/currency';
 import { buildPortfolioDriftRows } from '../utils/fundQuantUtils';
@@ -36,6 +36,7 @@ const PortfolioView = ({
   canEdit,
   onPortfolioMutated,
   onOpenFundDetail = null,
+  onCopyPortfolioToLab = null,
 }) => {
   const { t } = useLang();
   const ccy = data?.base_currency || 'USD';
@@ -88,6 +89,12 @@ const PortfolioView = ({
   const activeStrategy = activePfObj?.dividend_strategy;
   const detailsList = data?.details;
   const targetAllocs = activePfObj?.target_allocations;
+  const hasNonCashTargetAllocs = Boolean(
+    targetAllocs &&
+      Object.entries(targetAllocs).some(
+        ([k, v]) => !String(k).trim().toUpperCase().startsWith('CASH_') && Number(v) > 0
+      )
+  );
 
   const suggestedPremium = useMemo(() => {
     const firstVal = Number(historyData?.[0]?.value || 0);
@@ -299,6 +306,25 @@ const PortfolioView = ({
                 </button>
               </>
             )}
+            {onCopyPortfolioToLab && (
+              <button
+                type="button"
+                onClick={() =>
+                  onCopyPortfolioToLab({
+                    portfolioId: activeId,
+                    portfolio: activePfObj,
+                    reportData: data,
+                    ilpConfig: portfolioIlp,
+                    weightSource: 'actual',
+                  })
+                }
+                className="action-btn-secondary"
+                style={{ borderColor: 'var(--accent-color)', color: 'var(--accent-color)' }}
+                title={t('portfolio.copyToLabTitle')}
+              >
+                <Copy size={14} aria-hidden="true" /> {t('portfolio.copyToLab')}
+              </button>
+            )}
 
             {/* More Menu */}
             <div style={{ position: 'relative' }}>
@@ -346,6 +372,29 @@ const PortfolioView = ({
                   >
                     <Camera size={14} aria-hidden="true" /> {t('portfolio.exportDiv')}
                   </button>
+                  {onCopyPortfolioToLab && hasNonCashTargetAllocs && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onCopyPortfolioToLab({
+                          portfolioId: activeId,
+                          portfolio: activePfObj,
+                          reportData: data,
+                          ilpConfig: portfolioIlp,
+                          weightSource: 'target',
+                        });
+                        setShowMoreMenu(false);
+                      }}
+                      style={{
+                        display: 'flex', alignItems: 'center', gap: '8px',
+                        padding: '8px 12px', background: 'transparent', border: 'none',
+                        color: 'var(--accent-color)', cursor: 'pointer', textAlign: 'left',
+                        fontSize: '0.84rem', borderRadius: '4px', fontWeight: 600,
+                      }}
+                    >
+                      <Copy size={14} aria-hidden="true" /> {t('portfolio.copyTargetToLab')}
+                    </button>
+                  )}
                 </div>
               )}
             </div>

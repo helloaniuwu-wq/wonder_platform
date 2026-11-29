@@ -23,7 +23,7 @@ import AdvisorClientsPanel from './components/AdvisorClientsPanel';
 import HelpManualView from './components/HelpManualView';
 import FeatureLock from './components/FeatureLock';
 import ComplianceGateModal from './components/ComplianceGateModal';
-import { buildSectorData, buildTop10Data, getDaysUntil, buildHoldingsCsv, buildDividendsCsv, downloadCsv } from './utils/portfolioStats';
+import { buildSectorData, buildTop10Data, getDaysUntil, buildHoldingsCsv, buildDividendsCsv, downloadCsv, extractPortfolioLabSpec } from './utils/portfolioStats';
 import { useDividends } from './hooks/useDividends';
 import { useComposition } from './hooks/useComposition';
 import { useRebalance } from './hooks/useRebalance';
@@ -156,13 +156,18 @@ function App() {
     labInput,
     setLabInput,
     labData,
+    setLabData,
     labLoading,
     labError,
+    setLabError,
     labDaysBack,
     setLabDaysBack,
     labBaseCurrency,
     setLabBaseCurrency,
     stressTestData,
+    setStressTestData,
+    copiedPortfolioBanner,
+    setCopiedPortfolioBanner,
     labMaxWeight,
     setLabMaxWeight,
     labMode,
@@ -352,6 +357,101 @@ function App() {
     if (navigate) {
       setActiveTab('lab');
     }
+  };
+
+  const handleCopyPortfolioToLab = async ({
+    portfolioId,
+    portfolio,
+    reportData,
+    ilpConfig: passedIlpConfig,
+    weightSource = 'actual',
+  } = {}) => {
+    const targetId = portfolioId ?? portfolio?.id ?? activeId;
+    const pfObj =
+      portfolio ||
+      portfolios.find((p) => Number(p.id) === Number(targetId)) ||
+      null;
+
+    let repData = reportData || null;
+    if (!repData && targetId != null) {
+      if (Number(targetId) === Number(activeId) && data?.details) {
+        repData = data;
+      } else {
+        repData = await apiFetch(`/api/report/${targetId}`)
+          .then((r) => (r.ok ? r.json() : null))
+          .catch(() => null);
+      }
+    }
+
+    let ilpCfg = passedIlpConfig;
+    if (ilpCfg === undefined && targetId != null) {
+      ilpCfg = await fetch(`/api/portfolios/${targetId}/ilp-config`, {
+        headers: authHeaders(),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null);
+    }
+
+    const spec = extractPortfolioLabSpec({
+      portfolio: pfObj,
+      reportData: repData,
+      ilpConfig: ilpCfg,
+      weightSource,
+    });
+
+    if (!spec.isins.length) {
+      alert(t('portfolio.copyToLabEmpty'));
+      return;
+    }
+
+    clearActiveScenario();
+    setActiveAdvisoryClientInfo(null);
+    setClientInfo(null);
+    setLabData(null);
+    setLabError(null);
+    setStressTestData(null);
+    setInsuranceEnabled(false);
+
+    applyLabTemplate(spec.isins, spec.weights);
+    setLabBaseCurrency(spec.baseCurrency);
+    setScenarioName(
+      lang === 'en' ? `${spec.portfolioName} (Lab)` : `${spec.portfolioName} · 实验室`
+    );
+
+    setLabMcSettings((prev) => {
+      const cap = spec.capital || prev.capital || 1000000;
+      return {
+        ...prev,
+        capital: cap,
+        target: Math.round(cap * 2),
+        contribution: 0,
+        withdrawal: 0,
+        withdrawal_2: 0,
+      };
+    });
+
+    if (spec.ilp?.enabled) {
+      setIlpConfig({
+        age: spec.ilp.age,
+        gender: spec.ilp.gender,
+        smoker: spec.ilp.smoker,
+        totalPremium: spec.ilp.totalPremium,
+        currency: spec.ilp.currency,
+        enrollmentRate: spec.ilp.enrollmentRate,
+      });
+      setIlpEnabled(true);
+    } else {
+      setIlpEnabled(false);
+    }
+
+    setCopiedPortfolioBanner({
+      name: spec.portfolioName,
+      count: spec.isins.length,
+      source: spec.resolvedSource,
+      baseCurrency: spec.baseCurrency,
+      capital: spec.capital,
+    });
+    handleSwitchTab('lab');
   };
 
   const handleAdvisorySendToLab = (items, title, profile) => {
@@ -998,6 +1098,7 @@ function App() {
         setDeleteCandidate={setDeleteCandidate} setShowDeleteModal={setShowDeleteModal}
         savedScenarios={savedScenarios} activeScenarioId={activeScenarioId} handleLoadScenario={handleLoadScenario} handleDeleteScenario={handleDeleteScenario} handleRenameScenario={handleRenameScenario}
         currentUser={currentUser} canEditPortfolio={canEditPortfolio}
+        onCopyPortfolioToLab={handleCopyPortfolioToLab}
         mobileDrawerOpen={mobileDrawerOpen}
         setMobileDrawerOpen={setMobileDrawerOpen}
         onIlpSaved={(cfg) => {
@@ -1170,6 +1271,10 @@ function App() {
               ilpConfig={ilpConfig} setIlpConfig={setIlpConfig}
               onOpenIlpEnrollmentModal={() => setIlpEnrollmentModalOpen(true)}
               onXRayDataChange={setLabXRayData}
+              portfolios={portfolios}
+              onCopyPortfolioToLab={handleCopyPortfolioToLab}
+              copiedPortfolioBanner={copiedPortfolioBanner}
+              setCopiedPortfolioBanner={setCopiedPortfolioBanner}
             />
           </FeatureLock>
         ) : activeTab === 'portfolios' && activeId ? (
@@ -1189,6 +1294,7 @@ function App() {
               handleOpenCompModal={handleOpenCompModal} handleOpenManageDivModal={handleOpenManageDivModal}
               handleRebalancePreview={handleRebalancePreview} handleUndoRebalance={handleUndoRebalance}
               canEdit={canEditActive}
+              onCopyPortfolioToLab={handleCopyPortfolioToLab}
               onOpenFundDetail={(slug) =>
                 handleOpenFundDetailFromOrigin(slug, {
                   tab: 'portfolios',

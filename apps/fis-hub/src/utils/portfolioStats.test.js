@@ -5,6 +5,7 @@ import {
   getDaysUntil,
   buildHoldingsCsv,
   buildDividendsCsv,
+  extractPortfolioLabSpec,
 } from './portfolioStats';
 import { parseHistoryText } from './reportApi';
 
@@ -124,5 +125,138 @@ describe('parseHistoryText', () => {
   it('非数组或非法 JSON 返回 null', () => {
     expect(parseHistoryText('{"detail":"err"}')).toBeNull();
     expect(parseHistoryText('<html>')).toBeNull();
+  });
+});
+
+describe('extractPortfolioLabSpec', () => {
+  it('剔除 CASH_* 钱包余额并把剩余持仓按市值归一化至精确 100（含三等分尾差修正）', () => {
+    const spec = extractPortfolioLabSpec({
+      portfolio: { id: 1, name: 'CIES Growth', base_currency: 'HKD' },
+      reportData: {
+        base_currency: 'HKD',
+        total_nav: 1200000,
+        details: [
+          { isin: 'CASH_HKD', market_value: 300000 },
+          { isin: 'voo', market_value: 300000 },
+          { isin: 'qqq', market_value: 300000 },
+          { isin: 'ib01', market_value: 300000 },
+        ],
+      },
+    });
+    expect(spec.resolvedSource).toBe('actual');
+    expect(spec.isins).toEqual(['VOO', 'QQQ', 'IB01']);
+    const total = Object.values(spec.weights).reduce((s, v) => s + v, 0);
+    expect(total).toBe(100);
+    expect(spec.weights).toEqual({ VOO: 33.34, QQQ: 33.33, IB01: 33.33 });
+    expect(spec.baseCurrency).toBe('HKD');
+    expect(spec.capital).toBe(1200000);
+    expect(spec.portfolioName).toBe('CIES Growth');
+  });
+
+  it('无 reportData 或非现金持仓为 0 时，回退到 target_allocations（兼容小数和百分数）', () => {
+    const decimalSpec = extractPortfolioLabSpec({
+      portfolio: {
+        id: 2,
+        name: 'Target Decimal',
+        base_currency: 'USD',
+        target_allocations: { LU1128926489: 0.6, LU1116320737: 0.4, CASH_USD: 0.1 },
+      },
+      reportData: null,
+    });
+    expect(decimalSpec.resolvedSource).toBe('target');
+    expect(decimalSpec.isins).toEqual(['LU1128926489', 'LU1116320737']);
+    expect(decimalSpec.weights).toEqual({ LU1128926489: 60, LU1116320737: 40 });
+    expect(decimalSpec.capital).toBeNull();
+
+    const pctSpec = extractPortfolioLabSpec({
+      portfolio: {
+        id: 3,
+        name: 'Target Pct',
+        target_allocations: JSON.stringify({ CSPX: 70, IB01: 30 }),
+      },
+      reportData: { total_nav: 50000, details: [{ isin: 'CASH_USD', market_value: 50000 }] },
+    });
+    expect(pctSpec.resolvedSource).toBe('target');
+    expect(pctSpec.weights).toEqual({ CSPX: 70, IB01: 30 });
+    expect(pctSpec.capital).toBe(50000);
+  });
+
+  it('weightSource 为 target 时优先使用目标配置权重而非漂移后的实际持仓', () => {
+    const spec = extractPortfolioLabSpec({
+      portfolio: {
+        id: 4,
+        name: 'Drifted',
+        target_allocations: { VOO: 0.5, BND: 0.5 },
+      },
+      reportData: {
+        total_nav: 1000,
+        details: [
+          { isin: 'VOO', market_value: 800 },
+          { isin: 'BND', market_value: 200 },
+        ],
+      },
+      weightSource: 'target',
+    });
+    expect(spec.resolvedSource).toBe('target');
+    expect(spec.weights).toEqual({ VOO: 50, BND: 50 });
+  });
+
+  it('支持单只基金组合（权重 100%）', () => {
+    const spec = extractPortfolioLabSpec({
+      portfolio: { id: 5, name: 'Single Fund' },
+      reportData: { total_nav: 250000, details: [{ isin: 'VOO', market_value: 250000 }] },
+    });
+    expect(spec.isins).toEqual(['VOO']);
+    expect(spec.weights).toEqual({ VOO: 100 });
+  });
+
+  it('空组合或仅含现金时返回空 isins 与 null resolvedSource', () => {
+    const spec = extractPortfolioLabSpec({
+      portfolio: { id: 6, name: 'Cash Only', target_allocations: { CASH_USD: 1 } },
+      reportData: { total_nav: 10000, details: [{ isin: 'CASH_USD', market_value: 10000 }] },
+    });
+    expect(spec.isins).toEqual([]);
+    expect(spec.weights).toEqual({});
+    expect(spec.resolvedSource).toBeNull();
+  });
+
+  it('币种规范化（保留 CNY，不支持的 EUR 回退 USD）、本金四舍五入与 ILP 配置提取', () => {
+    const cnySpec = extractPortfolioLabSpec({
+      portfolio: { id: 7, name: 'CNY Div', base_currency: 'CNY' },
+      reportData: {
+        base_currency: 'CNY',
+        total_market_value: 123456.78,
+        details: [{ isin: '515080.SS', market_value: 123456.78 }],
+      },
+      ilpConfig: {
+        configured: true,
+        enabled: true,
+        age: 42,
+        gender: 'F',
+        smoker: true,
+        premium: 500000,
+        currency: 'USD',
+        enrollment_rate: 0.08,
+      },
+    });
+    expect(cnySpec.baseCurrency).toBe('CNY');
+    expect(cnySpec.capital).toBe(123457);
+    expect(cnySpec.ilp).toEqual({
+      enabled: true,
+      age: 42,
+      gender: 'female',
+      smoker: true,
+      totalPremium: 500000,
+      currency: 'USD',
+      enrollmentRate: 0.08,
+    });
+
+    const eurSpec = extractPortfolioLabSpec({
+      portfolio: { id: 8, name: 'EUR Pf', base_currency: 'EUR' },
+      reportData: { base_currency: 'EUR', total_nav: 10000, details: [{ isin: 'IWDA', market_value: 10000 }] },
+      ilpConfig: { configured: true, enabled: false, age: 30, gender: 'male', premium: 10000 },
+    });
+    expect(eurSpec.baseCurrency).toBe('USD');
+    expect(eurSpec.ilp).toBeNull();
   });
 });

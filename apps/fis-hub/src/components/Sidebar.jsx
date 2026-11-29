@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { Briefcase, Activity, Database, Compass, Plus, Trash2, Users, UserCheck, GripVertical, Link, BookOpen, X, ShieldCheck } from 'lucide-react';
+import { Briefcase, Activity, Copy, Database, Compass, Plus, Trash2, Users, UserCheck, GripVertical, Link, BookOpen, X, ShieldCheck } from 'lucide-react';
 import ILPSettingsModal from './ILPSettingsModal';
 import { useLang } from '../i18n/langCore';
 
@@ -13,6 +13,7 @@ const Sidebar = ({
   setDeleteCandidate, setShowDeleteModal,
   savedScenarios, activeScenarioId, handleLoadScenario, handleDeleteScenario, handleRenameScenario,
   currentUser, canEditPortfolio,
+  onCopyPortfolioToLab = null,
   onIlpSaved,
   mobileDrawerOpen = false,
   setMobileDrawerOpen = () => {},
@@ -226,6 +227,22 @@ const Sidebar = ({
                 </div>
 
                 <div className="actions">
+                  {onCopyPortfolioToLab && (
+                    <button
+                      type="button"
+                      aria-label={`${t('portfolio.copyToLab')}: ${pf.name}`}
+                      title={t('portfolio.copyToLabTitle')}
+                      className="action-icon action-icon-accent"
+                      style={{ background: 'transparent', border: 'none', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minBlockSize: '28px', minInlineSize: '28px' }}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCopyPortfolioToLab({ portfolioId: pf.id, portfolio: pf });
+                        closeDrawer();
+                      }}
+                    >
+                      <Copy size={13} aria-hidden="true" />
+                    </button>
+                  )}
                   {canEditPortfolio && canEditPortfolio(pf) && (
                     <button
                       type="button"

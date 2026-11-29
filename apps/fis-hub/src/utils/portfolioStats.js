@@ -109,3 +109,124 @@ export function downloadCsv(csvContent, filename) {
   link.click();
   document.body.removeChild(link);
 }
+
+const SUPPORTED_LAB_CURRENCIES = new Set(['USD', 'HKD', 'CNY']);
+
+/**
+ * 从实盘组合（及可选的 report / ilpConfig）提取策略实验室所需的标的、归一化权重（之和精确为 100）、
+ * 基准币种、初始本金与 ILP 配置。自动剔除 CASH_* 钱包现金头寸。
+ */
+export function extractPortfolioLabSpec({
+  portfolio = null,
+  reportData = null,
+  ilpConfig = null,
+  weightSource = 'actual',
+} = {}) {
+  const actualMap = new Map();
+  if (Array.isArray(reportData?.details)) {
+    for (const d of reportData.details) {
+      const key = String(d?.isin || '').trim().toUpperCase();
+      if (!key || isCash(key)) continue;
+      const mv = Number(d?.market_value);
+      if (!Number.isFinite(mv) || mv <= 0) continue;
+      actualMap.set(key, (actualMap.get(key) || 0) + mv);
+    }
+  }
+
+  let rawTargets = portfolio?.target_allocations ?? null;
+  if (typeof rawTargets === 'string') {
+    try {
+      rawTargets = JSON.parse(rawTargets);
+    } catch {
+      rawTargets = null;
+    }
+  }
+  const targetMap = new Map();
+  if (rawTargets && typeof rawTargets === 'object' && !Array.isArray(rawTargets)) {
+    for (const [rawKey, rawVal] of Object.entries(rawTargets)) {
+      const key = String(rawKey || '').trim().toUpperCase();
+      if (!key || isCash(key)) continue;
+      const w = Number(rawVal);
+      if (!Number.isFinite(w) || w <= 0) continue;
+      targetMap.set(key, (targetMap.get(key) || 0) + w);
+    }
+  }
+
+  let selectedMap = null;
+  let resolvedSource = null;
+  if (weightSource === 'target') {
+    if (targetMap.size > 0) {
+      selectedMap = targetMap;
+      resolvedSource = 'target';
+    } else if (actualMap.size > 0) {
+      selectedMap = actualMap;
+      resolvedSource = 'actual';
+    }
+  } else {
+    if (actualMap.size > 0) {
+      selectedMap = actualMap;
+      resolvedSource = 'actual';
+    } else if (targetMap.size > 0) {
+      selectedMap = targetMap;
+      resolvedSource = 'target';
+    }
+  }
+
+  const isins = [];
+  const weights = {};
+  if (selectedMap && selectedMap.size > 0) {
+    const sorted = Array.from(selectedMap.entries()).sort((a, b) => b[1] - a[1]);
+    const total = sorted.reduce((acc, [, v]) => acc + v, 0);
+    if (total > 0) {
+      let sum = 0;
+      for (const [isin, val] of sorted) {
+        const pct = Math.round((val / total) * 10000) / 100;
+        isins.push(isin);
+        weights[isin] = pct;
+        sum += pct;
+      }
+      const residual = Math.round((100 - sum) * 100) / 100;
+      if (Math.abs(residual) > 0 && sorted.length > 0) {
+        const topKey = sorted[0][0];
+        weights[topKey] = Math.round((weights[topKey] + residual) * 100) / 100;
+      }
+    } else {
+      resolvedSource = null;
+    }
+  }
+
+  const portfolioName = String(portfolio?.name || '').trim() || 'Portfolio';
+  const rawCcy = String(reportData?.base_currency || portfolio?.base_currency || 'USD')
+    .trim()
+    .toUpperCase();
+  const baseCurrency = SUPPORTED_LAB_CURRENCIES.has(rawCcy) ? rawCcy : 'USD';
+  const rawNav = Number(reportData?.total_market_value || reportData?.total_nav || 0);
+  const capital = Number.isFinite(rawNav) && rawNav > 0 ? Math.round(rawNav) : null;
+
+  const isIlpEnabled =
+    ilpConfig &&
+    (ilpConfig.configured === undefined || Boolean(ilpConfig.configured)) &&
+    Boolean(ilpConfig.enabled);
+
+  const ilp = isIlpEnabled
+    ? {
+        enabled: true,
+        age: Number(ilpConfig.age ?? 35),
+        gender: ilpConfig.gender === 'female' || ilpConfig.gender === 'F' ? 'female' : 'male',
+        smoker: Boolean(ilpConfig.smoker),
+        totalPremium: Number(ilpConfig.totalPremium ?? ilpConfig.premium ?? capital ?? 0),
+        currency: ilpConfig.currency || baseCurrency,
+        enrollmentRate: ilpConfig.enrollmentRate ?? ilpConfig.enrollment_rate ?? null,
+      }
+    : null;
+
+  return {
+    isins,
+    weights,
+    resolvedSource,
+    portfolioName,
+    baseCurrency,
+    capital,
+    ilp,
+  };
+}

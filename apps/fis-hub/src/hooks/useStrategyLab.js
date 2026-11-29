@@ -60,6 +60,7 @@ export function useStrategyLab({ activeTab, currentUser }) {
   const [activeScenarioName, setActiveScenarioName] = useState('');
   const [saveMode, setSaveMode] = useState('new'); // 'update' | 'new'
   const [saveTargetId, setSaveTargetId] = useState(null);
+  const [copiedPortfolioBanner, setCopiedPortfolioBanner] = useState(null);
 
   // ── ILP 投连险 State ────────────────────────────────────────────────────
   const [ilpEnabled, setIlpEnabled] = useState(false);
@@ -107,7 +108,8 @@ export function useStrategyLab({ activeTab, currentUser }) {
   const labSum = labMode === 'custom' 
     ? labIsins.reduce((acc, isin) => acc + (parseFloat(labCustomWeights[isin]) || 0), 0)
     : 100;
-  const isLabReady = labIsins.length >= 2 && Math.abs(labSum - 100) < 0.1;
+  const minAssets = labMode === 'auto' ? 2 : 1;
+  const isLabReady = labIsins.length >= minAssets && Math.abs(labSum - 100) < 0.1;
 
   // ── 登录后自动加载 ILP 配置 ──────────────────────────────────────────────────
   useEffect(() => {
@@ -427,6 +429,7 @@ export function useStrategyLab({ activeTab, currentUser }) {
       if (data.days_back) setLabDaysBack(Number(data.days_back));
       setActiveScenarioId(Number(data.id));
       setActiveScenarioName(data.name || '');
+      setCopiedPortfolioBanner(null);
       // Restore chart data into labData structure
       setLabData(prev => ({
         ...(prev || {}),
@@ -511,14 +514,19 @@ export function useStrategyLab({ activeTab, currentUser }) {
     setLabError(null);
     setLabMode('custom');
     clearActiveScenario();
+    setCopiedPortfolioBanner(null);
     setScenarioName('');
   };
   // ───────────────────────────────────────────────────────────────────────────
 
   const handleRunLabAnalysis = async () => {
 
-    if (labIsins.length < 2) {
-      setLabError("Please add at least 2 ISINs to analyze correlations.");
+    if (labIsins.length < 1) {
+      setLabError("Please add at least 1 asset to analyze.");
+      return;
+    }
+    if (labMode === 'auto' && labIsins.length < 2) {
+      setLabError("Please add at least 2 ISINs to run auto-optimization, or switch to Custom Weights.");
       return;
     }
     
@@ -609,6 +617,7 @@ export function useStrategyLab({ activeTab, currentUser }) {
   };
 
   const applyLabTemplate = (isins, specificWeights = null) => {
+    setCopiedPortfolioBanner(null);
     setLabMode('custom'); // 套用模板意味着由模板给出权重
     setLabIsins(isins);
     if (specificWeights) {
@@ -639,6 +648,9 @@ export function useStrategyLab({ activeTab, currentUser }) {
     labBaseCurrency,
     setLabBaseCurrency,
     stressTestData,
+    setStressTestData,
+    copiedPortfolioBanner,
+    setCopiedPortfolioBanner,
     labMaxWeight,
     setLabMaxWeight,
     labMode,

@@ -379,6 +379,11 @@ img, video, svg {
   color: var(--danger);
 }
 
+.action-icon.action-icon-accent:hover {
+  background: rgba(var(--accent-color-rgb), 0.12);
+  color: var(--accent-color);
+}
+
 /* Primary & Secondary Buttons */
 .create-btn {
   background: var(--accent-color);
