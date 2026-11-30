@@ -12,6 +12,20 @@ export const API_BASE = (
   (process.env.NODE_ENV === "production" ? "" : "http://localhost:8000")
 ).replace(/\/$/, "");
 
+/**
+ * 浏览器端优先使用同源相对路径（wonderwisdom.online 及其子域已配置 Cloudflare Worker Route /api/*），
+ * 规避中国大陆移动/宽带网络对 *.workers.dev 的连接阻断及跨域 OPTIONS 预检延迟。
+ */
+export function getRuntimeApiBase(): string {
+  if (typeof window !== "undefined") {
+    const host = window.location.hostname.toLowerCase();
+    if (host === "wonderwisdom.online" || host.endsWith(".wonderwisdom.online")) {
+      return "";
+    }
+  }
+  return API_BASE;
+}
+
 /** 生成 /api/* 形式的完整后端地址 */
 export function apiUrl(path: string): string {
   return `${API_BASE}/api${path.startsWith("/") ? path : `/${path}`}`;

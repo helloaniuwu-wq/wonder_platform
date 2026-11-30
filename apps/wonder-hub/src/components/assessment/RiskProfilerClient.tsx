@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { API_BASE } from "@/lib/api";
+import { API_BASE, getRuntimeApiBase } from "@/lib/api";
 import {
   AnswersState,
   DEMO_PROFILES,
@@ -296,6 +296,7 @@ export default function RiskProfilerClient() {
   const [showHistoryDrawer, setShowHistoryDrawer] = useState(false);
 
   const [cloudSaving, setCloudSaving] = useState(false);
+  const [cloudSyncPending, setCloudSyncPending] = useState(false);
   const [cloudError, setCloudError] = useState("");
   const [isDemoPreview, setIsDemoPreview] = useState(false);
   const [showResubmitForm, setShowResubmitForm] = useState(false);
@@ -336,8 +337,9 @@ export default function RiskProfilerClient() {
 
       const token = localStorage.getItem("token");
       if (token) {
+        const runtimeBase = getRuntimeApiBase();
         setAuthToken(token);
-        fetch(`${API_BASE}/api/auth/me`, {
+        fetch(`${runtimeBase}/api/auth/me`, {
           headers: { Authorization: `Bearer ${token}` },
         })
           .then((r) => (r.ok ? r.json() : Promise.reject()))
@@ -357,7 +359,7 @@ export default function RiskProfilerClient() {
             if (active) setAuthToken(null);
           });
 
-        fetch(`${API_BASE}/api/risk-profiles/mine`, {
+        fetch(`${runtimeBase}/api/risk-profiles/mine`, {
           headers: { Authorization: `Bearer ${token}` },
         })
           .then((r) => (r.ok ? r.json() : Promise.reject()))
@@ -445,6 +447,7 @@ export default function RiskProfilerClient() {
     setMissingHighlightId(null);
     setIsDemoPreview(false);
     setBypassGateOnError(false);
+    setCloudSyncPending(false);
     setShowResubmitForm(false);
     setState((prev) => ({
       ...prev,
@@ -456,6 +459,7 @@ export default function RiskProfilerClient() {
   const toggleMulti = (groupKey: "Q21A" | "Q21B", optKey: string) => {
     setIsDemoPreview(false);
     setBypassGateOnError(false);
+    setCloudSyncPending(false);
     setShowResubmitForm(false);
     setState((prev) => {
       const existing = Array.isArray(prev.answers[groupKey])
@@ -527,6 +531,7 @@ export default function RiskProfilerClient() {
     setMissingHighlightId(null);
     setIsDemoPreview(false);
     setBypassGateOnError(false);
+    setCloudSyncPending(false);
     setShowResubmitForm(false);
     setState({
       ...DEFAULT_STATE,
@@ -542,6 +547,7 @@ export default function RiskProfilerClient() {
     setCloudError("");
     setIsDemoPreview(true);
     setBypassGateOnError(false);
+    setCloudSyncPending(false);
     setShowResubmitForm(false);
     setState((prev) => ({
       ...prev,
@@ -560,6 +566,7 @@ export default function RiskProfilerClient() {
     }
     setIsDemoPreview(false);
     setBypassGateOnError(false);
+    setCloudSyncPending(false);
     setShowResubmitForm(false);
     setState((prev) => ({
       ...prev,
@@ -623,6 +630,62 @@ export default function RiskProfilerClient() {
     notify("已导出配置约束卡兼容 JSON 文件");
   };
 
+  const submitProfileWithFallback = async (
+    headers: Record<string, string>,
+    bodyStr: string
+  ): Promise<{ ok: boolean; id: string }> => {
+    const primaryBase = getRuntimeApiBase();
+    const candidateUrls = [`${primaryBase}/api/risk-profiles`];
+    if (primaryBase === "" && API_BASE) {
+      candidateUrls.push(`${API_BASE}/api/risk-profiles`);
+    }
+
+    let lastError = "网络或服务暂不可用";
+    for (const url of candidateUrls) {
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 8000);
+      try {
+        const resp = await fetch(url, {
+          method: "POST",
+          headers,
+          body: bodyStr,
+          signal: controller.signal,
+        });
+        clearTimeout(timeoutId);
+
+        const contentType = resp.headers.get("content-type") || "";
+        if (!contentType.includes("application/json")) {
+          lastError = `服务返回异常格式 (HTTP ${resp.status})`;
+          continue;
+        }
+
+        const data = await resp.json().catch(() => ({}));
+        if (resp.ok && data.ok) {
+          return data;
+        }
+
+        const msg = data.message || data.detail || `HTTP ${resp.status}`;
+        if (resp.status === 400 || resp.status === 429) {
+          const directErr = new Error(msg) as Error & { noRetry?: boolean };
+          directErr.noRetry = true;
+          throw directErr;
+        }
+        lastError = msg;
+      } catch (err: unknown) {
+        clearTimeout(timeoutId);
+        const maybeErr = err as { noRetry?: boolean; name?: string; message?: string };
+        if (maybeErr?.noRetry) throw err;
+        lastError =
+          maybeErr?.name === "AbortError"
+            ? "请求超时（已切换备用通道）"
+            : err instanceof Error
+            ? err.message
+            : "网络或服务暂不可用";
+      }
+    }
+    throw new Error(lastError);
+  };
+
   const handleSubmitCloud = async () => {
     if (!evaluation) return;
     const name = state.respondentName.trim();
@@ -636,37 +699,56 @@ export default function RiskProfilerClient() {
       notify("请留下微信号、手机号或邮箱，方便顾问团队与您对接");
       return;
     }
+
+    const wasAlreadyUnlocked = isUnlocked;
+    let softUnlocked = false;
     setCloudSaving(true);
+    setCloudSyncPending(false);
     setCloudError("");
+
+    const softUnlockTimer = setTimeout(() => {
+      if (wasAlreadyUnlocked) return;
+      softUnlocked = true;
+      setBypassGateOnError(true);
+      setCloudSyncPending(true);
+      setCloudSaving(false);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      notify("📊 已先为您展开诊断报告，档案正在后台继续同步...");
+    }, 2500);
+
     try {
       const payload = buildExportPayload(state.answers, evaluation);
       const headers: Record<string, string> = { "Content-Type": "application/json" };
       if (authToken) headers.Authorization = `Bearer ${authToken}`;
 
-      const resp = await fetch(`${API_BASE}/api/risk-profiles`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          respondentName: name,
-          contact,
-          email: contact.includes("@") ? contact : loggedInUser?.email || "",
-          note: state.note.trim(),
-          source: typeof window !== "undefined" && window.innerWidth <= 767 ? "wonder-hub-mobile" : "wonder-hub-desktop",
-          payload,
-        }),
+      const bodyStr = JSON.stringify({
+        respondentName: name,
+        contact,
+        email: contact.includes("@") ? contact : loggedInUser?.email || "",
+        note: state.note.trim(),
+        source:
+          typeof window !== "undefined" && window.innerWidth <= 767
+            ? "wonder-hub-mobile"
+            : "wonder-hub-desktop",
+        payload,
       });
-      const data = await resp.json().catch(() => ({}));
-      if (!resp.ok || !data.ok) {
-        throw new Error(data.message || data.detail || `HTTP ${resp.status}`);
-      }
+
+      const data = await submitProfileWithFallback(headers, bodyStr);
+      clearTimeout(softUnlockTimer);
+      setCloudSyncPending(false);
       setIsDemoPreview(false);
       setBypassGateOnError(false);
       setShowResubmitForm(false);
       setState((prev) => ({ ...prev, savedProfileId: data.id }));
-      window.scrollTo({ top: 0, behavior: "smooth" });
-      notify(`✅ 问卷已提交归档 (${data.id})，已为您解锁完整诊断报告！`);
+      if (!softUnlocked && !wasAlreadyUnlocked) {
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        notify(`✅ 问卷已提交归档 (${data.id})，已为您解锁完整诊断报告！`);
+      } else {
+        notify(`✅ 云端归档已完成 (${data.id})`);
+      }
+
       if (authToken) {
-        fetch(`${API_BASE}/api/risk-profiles/mine`, {
+        fetch(`${getRuntimeApiBase()}/api/risk-profiles/mine`, {
           headers: { Authorization: `Bearer ${authToken}` },
         })
           .then((r) => (r.ok ? r.json() : null))
@@ -676,6 +758,8 @@ export default function RiskProfilerClient() {
           .catch(() => {});
       }
     } catch (err: unknown) {
+      clearTimeout(softUnlockTimer);
+      setCloudSyncPending(false);
       setCloudError(err instanceof Error ? err.message : "网络或服务暂不可用");
     } finally {
       setCloudSaving(false);
@@ -1317,6 +1401,17 @@ export default function RiskProfilerClient() {
                     </div>
                   </div>
                 )}
+              </div>
+            ) : cloudSyncPending ? (
+              <div className="rp-card no-print border-primary/30 bg-primary/5 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <div className="text-sm font-semibold text-primary">
+                    ⏳ 正在后台将您的测评档案同步至云端并通知顾问团队，请稍候...
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    您可先浏览下方三维风险心理诊断报告，同步成功后将自动显示专属档案编号。
+                  </p>
+                </div>
               </div>
             ) : (
               <div className="rp-card no-print border-amber-700/35 bg-amber-950/5">

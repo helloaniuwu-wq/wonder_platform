@@ -197,6 +197,7 @@ async function postResendEmail(
       "Content-Type": "application/json",
     },
     body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(8000),
   });
 }
 

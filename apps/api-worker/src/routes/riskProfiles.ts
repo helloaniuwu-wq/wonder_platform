@@ -8,6 +8,7 @@ type Ctx = { Bindings: Env; Variables: Variables };
 export const riskProfilesRouter = new Hono<Ctx>();
 
 const initializedDbs = new WeakSet<D1Database>();
+let prodDbInitialized = false;
 
 const RATE_WINDOW_MS = 10 * 60 * 1000;
 const RATE_MAX_REQUESTS = 20;
@@ -35,9 +36,11 @@ export function resetRiskProfileRateLimiter(): void {
  * 幂等初始化 risk_profiles 表及索引，防止尚未执行迁移时线上 500。
  */
 export async function ensureRiskProfilesSchema(db: D1Database): Promise<void> {
-  if (initializedDbs.has(db)) return;
-  await db
-    .prepare(
+  const hasBatch = typeof (db as any).batch === "function";
+  if (initializedDbs.has(db) || (prodDbInitialized && hasBatch)) return;
+
+  const stmts = [
+    db.prepare(
       `CREATE TABLE IF NOT EXISTS risk_profiles (
         id                TEXT PRIMARY KEY,
         client_user_id    TEXT,
@@ -60,19 +63,22 @@ export async function ensureRiskProfilesSchema(db: D1Database): Promise<void> {
         created_at        TEXT NOT NULL DEFAULT (datetime('now')),
         updated_at        TEXT NOT NULL DEFAULT (datetime('now'))
       )`
-    )
-    .run();
-  await db
-    .prepare("CREATE INDEX IF NOT EXISTS idx_risk_profiles_created ON risk_profiles(created_at DESC)")
-    .run();
-  await db
-    .prepare(
+    ),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_risk_profiles_created ON risk_profiles(created_at DESC)"),
+    db.prepare(
       "CREATE INDEX IF NOT EXISTS idx_risk_profiles_client ON risk_profiles(client_user_id, created_at DESC)"
-    )
-    .run();
-  await db
-    .prepare("CREATE INDEX IF NOT EXISTS idx_risk_profiles_email ON risk_profiles(email)")
-    .run();
+    ),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_risk_profiles_email ON risk_profiles(email)"),
+  ];
+
+  if (hasBatch) {
+    await db.batch(stmts);
+    prodDbInitialized = true;
+  } else {
+    for (const s of stmts) {
+      await s.run();
+    }
+  }
   initializedDbs.add(db);
 }
 
@@ -143,7 +149,6 @@ riskProfilesRouter.post("/risk-profiles", async (c) => {
     return c.json({ ok: false, error: "RATE_LIMITED", message: "提交过于频繁，请稍后再试" }, 429);
   }
 
-  await ensureRiskProfilesSchema(c.env.DB);
   const authUser = await getOptionalUser(c);
 
   const body = await c.req.json<Record<string, any>>().catch(() => null);
@@ -204,37 +209,52 @@ riskProfilesRouter.post("/risk-profiles", async (c) => {
   const createdAt = nowHkIsoLike();
   const clientUserId = authUser ? authUser.id : null;
 
-  await c.env.DB.prepare(
-    `INSERT INTO risk_profiles (
-      id, client_user_id, respondent_name, contact, email, note,
-      effective_level, capacity_level, capacity_score,
-      tolerance_level, tolerance_score, required_level, horizon_cap_pct,
-      archetype, ips_type, warnings_json, payload_json, source, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  )
-    .bind(
-      id,
-      clientUserId,
-      respondentName,
-      contact,
-      email,
-      note,
-      effLevel,
-      capLevel,
-      capScore,
-      tolLevel,
-      tolScore,
-      reqLevel,
-      horizonCapPct,
-      archetype,
-      ipsType,
-      warningsJson,
-      payloadStr,
-      source,
-      createdAt,
-      createdAt
+  const runInsert = () =>
+    c.env.DB.prepare(
+      `INSERT INTO risk_profiles (
+        id, client_user_id, respondent_name, contact, email, note,
+        effective_level, capacity_level, capacity_score,
+        tolerance_level, tolerance_score, required_level, horizon_cap_pct,
+        archetype, ips_type, warnings_json, payload_json, source, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
-    .run();
+      .bind(
+        id,
+        clientUserId,
+        respondentName,
+        contact,
+        email,
+        note,
+        effLevel,
+        capLevel,
+        capScore,
+        tolLevel,
+        tolScore,
+        reqLevel,
+        horizonCapPct,
+        archetype,
+        ipsType,
+        warningsJson,
+        payloadStr,
+        source,
+        createdAt,
+        createdAt
+      )
+      .run();
+
+  try {
+    await runInsert();
+    if (typeof (c.env.DB as any).batch === "function") {
+      prodDbInitialized = true;
+    }
+  } catch (err: any) {
+    if (String(err?.message || err).includes("no such table")) {
+      await ensureRiskProfilesSchema(c.env.DB);
+      await runInsert();
+    } else {
+      throw err;
+    }
+  }
 
   const labConstraints = (payload.fis_lab_constraints || {}) as Record<string, any>;
   const notifyTask = sendRiskProfileAdminEmail(c.env, {

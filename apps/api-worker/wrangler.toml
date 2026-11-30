@@ -3,6 +3,12 @@ main = "src/index.ts"
 compatibility_date = "2024-11-01"
 compatibility_flags = ["nodejs_compat"]
 
+# 同源 /api/* 路由：避免中国大陆网络下 *.workers.dev 阻断与跨域 OPTIONS 预检延迟
+routes = [
+  { pattern = "wonderwisdom.online/api/*", zone_name = "wonderwisdom.online" },
+  { pattern = "www.wonderwisdom.online/api/*", zone_name = "wonderwisdom.online" }
+]
+
 [vars]
 APP_NAME = "香港小公司行政管理系統 (Cloudflare Serverless)"
 ENVIRONMENT = "production"
