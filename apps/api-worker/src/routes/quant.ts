@@ -1060,11 +1060,16 @@ quantRouter.get("/funds/:slug/sop-report", async (c) => {
   let reportRow: any = null;
   let queueRow: any = null;
   try {
-    reportRow = await c.env.DB.prepare(
-      "SELECT * FROM wq_fund_sop_reports WHERE slug = ? COLLATE NOCASE OR code = ? COLLATE NOCASE"
-    )
-      .bind(canonicalSlug, canonicalSlug)
+    reportRow = await c.env.DB.prepare("SELECT * FROM wq_fund_sop_reports WHERE slug = ?")
+      .bind(canonicalSlug)
       .first<any>();
+    if (!reportRow) {
+      reportRow = await c.env.DB.prepare(
+        "SELECT * FROM wq_fund_sop_reports WHERE slug = ? COLLATE NOCASE OR code = ? COLLATE NOCASE"
+      )
+        .bind(canonicalSlug, canonicalSlug)
+        .first<any>();
+    }
   } catch {
     reportRow = null;
   }
@@ -1394,9 +1399,14 @@ quantRouter.delete("/funds/:slug/admin-core-pick", async (c) => {
   const fund = await resolveQuantFund(c.env.DB, rawSlug);
   const canonicalSlug = fund?.slug || rawSlug.trim();
 
-  await c.env.DB.prepare("DELETE FROM wq_admin_core_picks WHERE slug = ? COLLATE NOCASE")
+  const pkRes = await c.env.DB.prepare("DELETE FROM wq_admin_core_picks WHERE slug = ?")
     .bind(canonicalSlug)
     .run();
+  if ((pkRes?.meta?.changes ?? 0) === 0) {
+    await c.env.DB.prepare("DELETE FROM wq_admin_core_picks WHERE slug = ? COLLATE NOCASE")
+      .bind(canonicalSlug)
+      .run();
+  }
 
   clearQuantStoreCaches();
 

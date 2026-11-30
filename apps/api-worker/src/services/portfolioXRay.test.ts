@@ -42,25 +42,19 @@ function createXRayMockDb(opts: {
       },
       all: async <T = unknown>() => {
         if (sql.includes("FROM wq_funds f")) {
-          const results = funds.map((f) => {
-            const sr = sopReports[f.slug];
-            return {
-              ...f,
-              has_sop_report: sr ? 1 : 0,
-              sop_medal: sr?.medal_rating || null,
-              sop_pillar_score: sr?.pillar_score ?? null,
-              sop_valuation_zone: sr?.valuation_zone || null,
-              sop_report_date: sr?.report_date || null,
-              sop_valuation_pct_5y: sr?.valuation_pct_5y ?? null,
-              sop_dividend_yield_ttm: sr?.dividend_yield_ttm ?? null,
-              sop_dividend_spread_rf: sr?.dividend_spread_rf ?? null,
-              sop_red_flag_top: sr?.red_flag_top || null,
-              research_queue_status: queue[f.slug]?.status || null,
-              research_request_count: queue[f.slug]?.request_count || 0,
-              research_requesters_json: queue[f.slug]?.requesters_json || "[]",
-            };
-          });
+          const results = funds.map((f) => ({
+            ...f,
+            research_queue_status: queue[f.slug]?.status || null,
+            research_request_count: queue[f.slug]?.request_count || 0,
+            research_requesters_json: queue[f.slug]?.requesters_json || "[]",
+          }));
           return { results: results as T[], success: true, meta: {} };
+        }
+        if (sql.includes("FROM wq_fund_sop_reports")) {
+          return { results: Object.values(sopReports) as T[], success: true, meta: {} };
+        }
+        if (sql.includes("FROM wq_admin_core_picks")) {
+          return { results: [] as T[], success: true, meta: {} };
         }
         return { results: [] as T[], success: true, meta: {} };
       },

@@ -43,11 +43,43 @@ const YAHOO_OVERRIDES: Record<string, string> = {
   BF: "BF-B",
 };
 
+export interface AssetMetadata {
+  name: string;
+  sector: string | Record<string, number>;
+  country: string | Record<string, number>;
+  ticker?: string;
+}
+
 const memoryMarketCache = new Map<string, { data: MarketData; expiresAt: number }>();
 const memoryFxCache = new Map<string, { rate: number; expiresAt: number }>();
 const memoryHistoryCache = new Map<string, { series: Record<string, number>; expiresAt: number }>();
 const memoryDividendCache = new Map<string, { divs: Record<string, number>; expiresAt: number }>();
 const memoryIsinSymbolCache = new Map<string, { symbol: string | null; expiresAt: number }>();
+const memoryAssetMetaCache = new Map<string, { data: AssetMetadata; expiresAt: number }>();
+const memoryHistoricalPriceCache = new Map<string, { price: number; expiresAt: number }>();
+
+const ASSET_META_TTL_MS = 30 * 60 * 1000;
+const HISTORICAL_PRICE_TTL_MS = 60 * 60 * 1000;
+
+export function clearDataProviderCaches(): void {
+  memoryMarketCache.clear();
+  memoryFxCache.clear();
+  memoryHistoryCache.clear();
+  memoryDividendCache.clear();
+  memoryIsinSymbolCache.clear();
+  memoryAssetMetaCache.clear();
+  memoryHistoricalPriceCache.clear();
+}
+
+export function nextIsoDate(dateStr: string): string {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
+    const nextMs = Date.parse(`${dateStr}T00:00:00Z`) + 86400 * 1000;
+    if (Number.isFinite(nextMs)) {
+      return new Date(nextMs).toISOString().slice(0, 10);
+    }
+  }
+  return `${dateStr}\uffff`;
+}
 
 const ISIN_PATTERN = /^[A-Z]{2}[A-Z0-9]{9}[0-9]$/i;
 
@@ -190,12 +222,13 @@ function getStooqTicker(isin: string): string {
 export async function getAssetMetadata(
   db: D1Database,
   isin: string
-): Promise<{
-  name: string;
-  sector: string | Record<string, number>;
-  country: string | Record<string, number>;
-  ticker?: string;
-}> {
+): Promise<AssetMetadata> {
+  const cacheKey = String(isin || "").trim().toUpperCase();
+  const cached = cacheKey ? memoryAssetMetaCache.get(cacheKey) : undefined;
+  if (cached && cached.expiresAt > Date.now()) {
+    return { ...cached.data };
+  }
+
   let name = isin;
   let sector: string | Record<string, number> = "Unknown Sector";
   let country: string | Record<string, number> = "Unknown Region";
@@ -260,24 +293,25 @@ export async function getAssetMetadata(
 
   if (name === isin || sector === "Unknown Sector") {
     try {
-      const upper = isin.toUpperCase();
-      const wqRow = await db
-        .prepare(
-          "SELECT name, asset_class FROM wq_funds WHERE UPPER(code) = ? OR UPPER(aia_code) = ? OR UPPER(isin) = ? OR UPPER(slug) = ? LIMIT 1"
-        )
-        .bind(upper, upper, upper, upper)
-        .first<{ name: string | null; asset_class: string | null }>();
-
-      if (wqRow) {
-        if (name === isin && wqRow.name) name = wqRow.name;
-        if (sector === "Unknown Sector" && wqRow.asset_class) sector = wqRow.asset_class;
+      const qFund = await resolveQuantFund(db, isin);
+      if (qFund) {
+        if (name === isin && qFund.name) name = qFund.name;
+        if (sector === "Unknown Sector" && qFund.asset_class) sector = qFund.asset_class;
+        if (!ticker && qFund.yahoo_ticker) ticker = qFund.yahoo_ticker;
       }
     } catch {
       // ignore
     }
   }
 
-  return { name, sector, country, ticker };
+  const result: AssetMetadata = { name, sector, country, ticker };
+  if (cacheKey) {
+    memoryAssetMetaCache.set(cacheKey, {
+      data: result,
+      expiresAt: Date.now() + ASSET_META_TTL_MS,
+    });
+  }
+  return { ...result };
 }
 
 export async function getProxyTicker(db: D1Database, isin: string): Promise<string> {
@@ -919,23 +953,42 @@ export async function getHistoricalPrice(
     if (md.price > 0) return md.price;
   }
 
-  // Check D1 prices / price_cache up to 10 days before target
+  const cacheKey = `${isin}:${target}`;
+  if (target < today) {
+    const cached = memoryHistoricalPriceCache.get(cacheKey);
+    if (cached && cached.expiresAt > Date.now() && cached.price > 0) {
+      return cached.price;
+    }
+  }
+
+  const rememberPrice = (px: number): number => {
+    if (px > 0 && target < today) {
+      memoryHistoricalPriceCache.set(cacheKey, {
+        price: px,
+        expiresAt: Date.now() + HISTORICAL_PRICE_TTL_MS,
+      });
+    }
+    return px;
+  };
+
+  // Check D1 prices / price_cache using index-friendly range condition (idx_prices_isin_date / PK)
+  const nextDay = nextIsoDate(target);
   try {
     const row = await db
       .prepare(
-        "SELECT price FROM prices WHERE isin = ? AND substr(date, 1, 10) <= ? AND price > 0 ORDER BY date DESC LIMIT 1"
+        "SELECT price FROM prices WHERE isin = ? AND date < ? AND price > 0 ORDER BY date DESC LIMIT 1"
       )
-      .bind(isin, target)
+      .bind(isin, nextDay)
       .first<{ price: number }>();
-    if (row && row.price > 0) return Number(row.price);
+    if (row && row.price > 0) return rememberPrice(Number(row.price));
 
     const cacheRow = await db
       .prepare(
-        "SELECT price FROM price_cache WHERE isin = ? AND substr(date, 1, 10) <= ? AND price > 0 ORDER BY date DESC LIMIT 1"
+        "SELECT price FROM price_cache WHERE isin = ? AND date < ? AND price > 0 ORDER BY date DESC LIMIT 1"
       )
-      .bind(isin, target)
+      .bind(isin, nextDay)
       .first<{ price: number }>();
-    if (cacheRow && cacheRow.price > 0) return Number(cacheRow.price);
+    if (cacheRow && cacheRow.price > 0) return rememberPrice(Number(cacheRow.price));
   } catch {
     // ignore
   }
@@ -949,14 +1002,14 @@ export async function getHistoricalPrice(
   const sortedDates = Object.keys(series).sort();
   if (sortedDates.length === 0) {
     const md = await getMarketData(db, isin);
-    return md.price || 0;
+    return rememberPrice(md.price || 0);
   }
 
   const beforeOrAt = sortedDates.filter((d) => d <= target);
   if (beforeOrAt.length > 0) {
-    return series[beforeOrAt[beforeOrAt.length - 1]];
+    return rememberPrice(series[beforeOrAt[beforeOrAt.length - 1]]);
   }
-  return series[sortedDates[0]];
+  return rememberPrice(series[sortedDates[0]]);
 }
 
 export async function getDividendHistory(

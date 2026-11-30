@@ -132,21 +132,28 @@ export interface UnpackedBenchmarkSeries {
   adj_close: number[];
 }
 
-const CATALOG_TTL_MS = 5 * 60 * 1000;
+const CATALOG_TTL_MS = 15 * 60 * 1000;
 const SERIES_TTL_MS = 30 * 60 * 1000;
 
+let catalogGeneration = 0;
 let catalogCache: {
   rows: QuantFundCatalogRow[];
   lookup: Map<string, QuantFundCatalogRow>;
   expiresAt: number;
 } | null = null;
+let catalogInFlight: Promise<{
+  rows: QuantFundCatalogRow[];
+  lookup: Map<string, QuantFundCatalogRow>;
+}> | null = null;
 
 const seriesCache = new Map<string, { data: UnpackedFundSeries | null; expiresAt: number }>();
 const fxSeriesCache = new Map<string, { data: UnpackedFxSeries | null; expiresAt: number }>();
 const bmSeriesCache = new Map<string, { data: UnpackedBenchmarkSeries | null; expiresAt: number }>();
 
 export function clearQuantStoreCaches(): void {
+  catalogGeneration++;
   catalogCache = null;
+  catalogInFlight = null;
   seriesCache.clear();
   fxSeriesCache.clear();
   bmSeriesCache.clear();
@@ -304,220 +311,297 @@ export async function loadQuantCatalog(db: D1Database): Promise<{
   if (catalogCache && catalogCache.expiresAt > Date.now()) {
     return catalogCache;
   }
+  if (catalogInFlight) {
+    return catalogInFlight;
+  }
 
-  try {
-    let results: any[] | undefined;
+  const gen = catalogGeneration;
+  const loader = (async () => {
     try {
-      const res = await db
-        .prepare(
-          `SELECT
-            f.slug, f.code, f.aia_code, f.isin, f.yahoo_ticker, f.cn_code,
-            f.name, f.name_en, f.manager, f.asset_class, f.ilas_platform,
-            f.currency, f.risk_class, f.morningstar_stars, f.fee_pct, f.role,
-            f.fit_plans_json, f.tags_json, f.commentary, f.twin_code,
-            f.is_distributing, f.benchmark_code, f.primary_source,
-            COALESCE(m.data_tier, f.data_tier) AS data_tier,
-            f.is_trackable, f.status,
-            f.duration, f.yield_pct, f.avg_rating, f.credit_quality, f.morningstar_url, f.top_holdings_json, f.xray_profile_json,
-            m.as_of_date, m.valuation_date, m.latest_nav,
-            m.ret_1m, m.ret_3m, m.ret_6m, m.ret_ytd, m.ret_1y, m.ret_3y_ann, m.ret_5y_ann,
-            m.vol_1y, m.vol_3y, m.max_dd_1y, m.max_dd_3y, m.max_dd_5y, m.dd_recovery_days,
-            m.sharpe_3y, m.sortino_3y, m.calmar_3y, m.beta_3y, m.alpha_3y, m.r2_3y, m.ir_3y,
-            m.div_yield_ttm, m.peer_rank_pct, m.quant_score, m.quant_grade,
-            COALESCE(m.obs_days, 0) AS obs_days, m.anomalies_json,
-            CASE WHEN sr.slug IS NOT NULL THEN 1 ELSE 0 END AS has_sop_report,
-            sr.medal_rating AS sop_medal,
-            sr.pillar_score AS sop_pillar_score,
-            sr.valuation_zone AS sop_valuation_zone,
-            sr.report_date AS sop_report_date,
-            sr.valuation_pct_5y AS sop_valuation_pct_5y,
-            sr.dividend_yield_ttm AS sop_dividend_yield_ttm,
-            sr.dividend_spread_rf AS sop_dividend_spread_rf,
-            sr.red_flag_top AS sop_red_flag_top,
-            rq.status AS research_queue_status,
-            rq.priority AS research_priority,
-            rq.admin_note AS research_admin_note,
-            COALESCE(rq.request_count, 0) AS research_request_count,
-            rq.requesters_json AS research_requesters_json,
-            CASE WHEN acp.slug IS NOT NULL THEN 1 ELSE 0 END AS is_admin_core_pick,
-            acp.reasons_json AS admin_core_reasons_json,
-            acp.note AS admin_core_note,
-            acp.updated_at AS admin_core_updated_at,
-            acp.updated_by AS admin_core_updated_by
-           FROM wq_funds f
-           LEFT JOIN wq_fund_metrics m ON m.slug = f.slug
-           LEFT JOIN wq_fund_sop_reports sr ON sr.slug = f.slug COLLATE NOCASE
-           LEFT JOIN wq_fund_research_queue rq ON rq.slug = f.slug
-           LEFT JOIN wq_admin_core_picks acp ON acp.slug = f.slug COLLATE NOCASE
-           WHERE f.is_trackable = 1`
-        )
-        .all<any>();
-      results = res.results;
-    } catch {
-      const res = await db
-        .prepare(
-          `SELECT
-            f.slug, f.code, f.aia_code, f.isin, f.yahoo_ticker, f.cn_code,
-            f.name, f.name_en, f.manager, f.asset_class, f.ilas_platform,
-            f.currency, f.risk_class, f.morningstar_stars, f.fee_pct, f.role,
-            f.fit_plans_json, f.tags_json, f.commentary, f.twin_code,
-            f.is_distributing, f.benchmark_code, f.primary_source,
-            COALESCE(m.data_tier, f.data_tier) AS data_tier,
-            f.is_trackable, f.status,
-            m.as_of_date, m.valuation_date, m.latest_nav,
-            m.ret_1m, m.ret_3m, m.ret_6m, m.ret_ytd, m.ret_1y, m.ret_3y_ann, m.ret_5y_ann,
-            m.vol_1y, m.vol_3y, m.max_dd_1y, m.max_dd_3y, m.max_dd_5y, m.dd_recovery_days,
-            m.sharpe_3y, m.sortino_3y, m.calmar_3y, m.beta_3y, m.alpha_3y, m.r2_3y, m.ir_3y,
-            m.div_yield_ttm, m.peer_rank_pct, m.quant_score, m.quant_grade,
-            COALESCE(m.obs_days, 0) AS obs_days, m.anomalies_json,
-            CASE WHEN sr.slug IS NOT NULL THEN 1 ELSE 0 END AS has_sop_report,
-            sr.medal_rating AS sop_medal,
-            sr.pillar_score AS sop_pillar_score,
-            sr.valuation_zone AS sop_valuation_zone,
-            sr.report_date AS sop_report_date,
-            rq.status AS research_queue_status,
-            rq.priority AS research_priority,
-            rq.admin_note AS research_admin_note,
-            COALESCE(rq.request_count, 0) AS research_request_count,
-            rq.requesters_json AS research_requesters_json
-           FROM wq_funds f
-           LEFT JOIN wq_fund_metrics m ON m.slug = f.slug
-           LEFT JOIN wq_fund_sop_reports sr ON sr.slug = f.slug COLLATE NOCASE
-           LEFT JOIN wq_fund_research_queue rq ON rq.slug = f.slug
-           WHERE f.is_trackable = 1`
-        )
-        .all<any>();
-      results = res.results;
-    }
+      const fetchMainRows = async (): Promise<any[]> => {
+        try {
+          const res = await db
+            .prepare(
+              `SELECT
+                f.slug, f.code, f.aia_code, f.isin, f.yahoo_ticker, f.cn_code,
+                f.name, f.name_en, f.manager, f.asset_class, f.ilas_platform,
+                f.currency, f.risk_class, f.morningstar_stars, f.fee_pct, f.role,
+                f.fit_plans_json, f.tags_json, f.commentary, f.twin_code,
+                f.is_distributing, f.benchmark_code, f.primary_source,
+                COALESCE(m.data_tier, f.data_tier) AS data_tier,
+                f.is_trackable, f.status,
+                f.duration, f.yield_pct, f.avg_rating, f.credit_quality, f.morningstar_url, f.top_holdings_json, f.xray_profile_json,
+                m.as_of_date, m.valuation_date, m.latest_nav,
+                m.ret_1m, m.ret_3m, m.ret_6m, m.ret_ytd, m.ret_1y, m.ret_3y_ann, m.ret_5y_ann,
+                m.vol_1y, m.vol_3y, m.max_dd_1y, m.max_dd_3y, m.max_dd_5y, m.dd_recovery_days,
+                m.sharpe_3y, m.sortino_3y, m.calmar_3y, m.beta_3y, m.alpha_3y, m.r2_3y, m.ir_3y,
+                m.div_yield_ttm, m.peer_rank_pct, m.quant_score, m.quant_grade,
+                COALESCE(m.obs_days, 0) AS obs_days, m.anomalies_json,
+                rq.status AS research_queue_status,
+                rq.priority AS research_priority,
+                rq.admin_note AS research_admin_note,
+                COALESCE(rq.request_count, 0) AS research_request_count,
+                rq.requesters_json AS research_requesters_json
+               FROM wq_funds f
+               LEFT JOIN wq_fund_metrics m ON m.slug = f.slug
+               LEFT JOIN wq_fund_research_queue rq ON rq.slug = f.slug
+               WHERE f.is_trackable = 1`
+            )
+            .all<any>();
+          return res.results || [];
+        } catch {
+          const res = await db
+            .prepare(
+              `SELECT
+                f.slug, f.code, f.aia_code, f.isin, f.yahoo_ticker, f.cn_code,
+                f.name, f.name_en, f.manager, f.asset_class, f.ilas_platform,
+                f.currency, f.risk_class, f.morningstar_stars, f.fee_pct, f.role,
+                f.fit_plans_json, f.tags_json, f.commentary, f.twin_code,
+                f.is_distributing, f.benchmark_code, f.primary_source,
+                COALESCE(m.data_tier, f.data_tier) AS data_tier,
+                f.is_trackable, f.status,
+                m.as_of_date, m.valuation_date, m.latest_nav,
+                m.ret_1m, m.ret_3m, m.ret_6m, m.ret_ytd, m.ret_1y, m.ret_3y_ann, m.ret_5y_ann,
+                m.vol_1y, m.vol_3y, m.max_dd_1y, m.max_dd_3y, m.max_dd_5y, m.dd_recovery_days,
+                m.sharpe_3y, m.sortino_3y, m.calmar_3y, m.beta_3y, m.alpha_3y, m.r2_3y, m.ir_3y,
+                m.div_yield_ttm, m.peer_rank_pct, m.quant_score, m.quant_grade,
+                COALESCE(m.obs_days, 0) AS obs_days, m.anomalies_json,
+                rq.status AS research_queue_status,
+                rq.priority AS research_priority,
+                rq.admin_note AS research_admin_note,
+                COALESCE(rq.request_count, 0) AS research_request_count,
+                rq.requesters_json AS research_requesters_json
+               FROM wq_funds f
+               LEFT JOIN wq_fund_metrics m ON m.slug = f.slug
+               LEFT JOIN wq_fund_research_queue rq ON rq.slug = f.slug
+               WHERE f.is_trackable = 1`
+            )
+            .all<any>();
+          return res.results || [];
+        }
+      };
 
-    const rows: QuantFundCatalogRow[] = (results || []).map((r) => {
-      const isBoxx =
-        (r.code && String(r.code).toUpperCase() === "BOXX") ||
-        (r.slug && String(r.slug).toUpperCase() === "BD_BOXX") ||
-        (r.isin && String(r.isin).toUpperCase() === "US00400A5063");
-      const isAccumulatorOrNonDist =
-        isBoxx ||
-        (r.is_distributing != null && !Boolean(r.is_distributing)) ||
-        /\b(acc|accumulation|accumulating)\b/i.test(`${r.name || ""} ${r.name_en || ""}`);
+      const fetchSopReports = async (): Promise<any[]> => {
+        try {
+          const res = await db
+            .prepare(
+              `SELECT slug, medal_rating, pillar_score, valuation_zone, report_date,
+                      valuation_pct_5y, dividend_yield_ttm, dividend_spread_rf, red_flag_top
+               FROM wq_fund_sop_reports`
+            )
+            .all<any>();
+          return res.results || [];
+        } catch {
+          return [];
+        }
+      };
 
-      return {
-      slug: r.slug,
-      code: r.code || r.slug,
-      aia_code: r.aia_code || null,
-      isin: r.isin || null,
-      yahoo_ticker: r.yahoo_ticker || null,
-      cn_code: r.cn_code || null,
-      name: r.name,
-      name_en: r.name_en || null,
-      manager: r.manager || null,
-      asset_class: r.asset_class,
-      ilas_platform: r.ilas_platform || null,
-      currency: normalizeMinorCurrency(r.currency).currency,
-      risk_class: r.risk_class || null,
-      morningstar_stars: r.morningstar_stars != null ? Number(r.morningstar_stars) : null,
-      fee_pct:
-        r.fee_pct != null && Number(r.fee_pct) >= 0 && Number(r.fee_pct) <= 5
-          ? Number(r.fee_pct)
-          : null,
-      role: r.role || null,
-      fit_plans: safeJsonArray(r.fit_plans_json),
-      tags: safeJsonArray(r.tags_json),
-      commentary: r.commentary || null,
-      twin_code: r.twin_code || null,
-      is_distributing: Boolean(r.is_distributing),
-      benchmark_code: r.benchmark_code || "SPY",
-      primary_source: r.primary_source || "none",
-      data_tier: r.data_tier || "U",
-      is_trackable: Boolean(r.is_trackable),
-      status: r.status || "active",
-      duration:
-        r.duration != null && Number(r.duration) >= -5 && Number(r.duration) <= 40
-          ? Number(r.duration)
-          : null,
-      yield_pct:
-        isAccumulatorOrNonDist
-          ? 0
-          : r.yield_pct != null && Number(r.yield_pct) > 0 && Number(r.yield_pct) <= 25
-            ? Number(r.yield_pct)
-            : null,
-      avg_rating: r.avg_rating || null,
-      credit_quality: r.credit_quality || null,
-      morningstar_url: r.morningstar_url || null,
-      top_holding_keys: extractHoldingKeys(r.top_holdings_json),
-      top_holdings: extractTopHoldingsList(r.top_holdings_json),
-      xray_profile: safeJsonObject(r.xray_profile_json),
-      as_of_date: r.as_of_date || null,
-      valuation_date: r.valuation_date || null,
-      latest_nav: r.latest_nav != null ? Number(r.latest_nav) : null,
-      ret_1m: r.ret_1m != null ? Number(r.ret_1m) : null,
-      ret_3m: r.ret_3m != null ? Number(r.ret_3m) : null,
-      ret_6m: r.ret_6m != null ? Number(r.ret_6m) : null,
-      ret_ytd: r.ret_ytd != null ? Number(r.ret_ytd) : null,
-      ret_1y: r.ret_1y != null ? Number(r.ret_1y) : null,
-      ret_3y_ann: r.ret_3y_ann != null ? Number(r.ret_3y_ann) : null,
-      ret_5y_ann: r.ret_5y_ann != null ? Number(r.ret_5y_ann) : null,
-      vol_1y: r.vol_1y != null ? Number(r.vol_1y) : null,
-      vol_3y: r.vol_3y != null ? Number(r.vol_3y) : null,
-      max_dd_1y: r.max_dd_1y != null ? Number(r.max_dd_1y) : null,
-      max_dd_3y: r.max_dd_3y != null ? Number(r.max_dd_3y) : null,
-      max_dd_5y: r.max_dd_5y != null ? Number(r.max_dd_5y) : null,
-      dd_recovery_days: r.dd_recovery_days != null ? Number(r.dd_recovery_days) : null,
-      sharpe_3y: r.sharpe_3y != null ? Number(r.sharpe_3y) : null,
-      sortino_3y: r.sortino_3y != null ? Number(r.sortino_3y) : null,
-      calmar_3y: r.calmar_3y != null ? Number(r.calmar_3y) : null,
-      beta_3y: r.beta_3y != null ? Number(r.beta_3y) : null,
-      alpha_3y: r.alpha_3y != null ? Number(r.alpha_3y) : null,
-      r2_3y: r.r2_3y != null ? Number(r.r2_3y) : null,
-      ir_3y: r.ir_3y != null ? Number(r.ir_3y) : null,
-      div_yield_ttm:
-        isAccumulatorOrNonDist
-          ? 0
-          : r.div_yield_ttm != null && Number(r.div_yield_ttm) > 0 && Number(r.div_yield_ttm) < 0.25
-            ? Number(r.div_yield_ttm)
-            : r.sop_dividend_yield_ttm != null && Number(r.sop_dividend_yield_ttm) > 0 && Number(r.sop_dividend_yield_ttm) < 25
-              ? Number(r.sop_dividend_yield_ttm) / 100
-              : r.yield_pct != null && Number(r.yield_pct) > 0 && Number(r.yield_pct) < 25
-                ? Number(r.yield_pct) / 100
-                : r.div_yield_ttm != null && Number(r.div_yield_ttm) === 0
-                  ? 0
-                  : null,
-      peer_rank_pct: r.peer_rank_pct != null ? Number(r.peer_rank_pct) : null,
-      quant_score: r.quant_score != null ? Number(r.quant_score) : null,
-      quant_grade: r.quant_grade || null,
-      obs_days: Number(r.obs_days || 0),
-      anomalies: safeJsonArray(r.anomalies_json),
-      has_sop_report: Boolean(r.has_sop_report),
-      sop_medal: r.sop_medal || null,
-      sop_pillar_score: r.sop_pillar_score != null ? Number(r.sop_pillar_score) : null,
-      sop_valuation_zone: r.sop_valuation_zone || null,
-      sop_report_date: r.sop_report_date || null,
-      sop_valuation_pct_5y: r.sop_valuation_pct_5y != null ? Number(r.sop_valuation_pct_5y) : null,
-      sop_dividend_yield_ttm:
-        isBoxx
-          ? 0
-          : r.sop_dividend_yield_ttm != null
-            ? Number(r.sop_dividend_yield_ttm)
-            : null,
-      sop_dividend_spread_rf:
-        isBoxx
-          ? null
-          : r.sop_dividend_spread_rf != null
-            ? Number(r.sop_dividend_spread_rf)
-            : null,
-      sop_red_flag_top: r.sop_red_flag_top || null,
-      research_queue_status: r.research_queue_status || null,
-      research_priority: r.research_priority || null,
-      research_admin_note: r.research_admin_note || null,
-      research_notes: extractRequesterNotes(r.research_requesters_json, r.research_admin_note),
-      research_request_count: Number(r.research_request_count || 0),
-      research_requester_ids: extractRequesterIds(r.research_requesters_json),
-      is_admin_core_pick: Boolean(r.is_admin_core_pick),
-      admin_core_reasons: safeJsonArray(r.admin_core_reasons_json),
-      admin_core_note: r.admin_core_note || null,
-      admin_core_updated_at: r.admin_core_updated_at || null,
-      admin_core_updated_by: r.admin_core_updated_by || null,
-    };
-    });
+      const fetchCorePicks = async (): Promise<any[]> => {
+        try {
+          const res = await db
+            .prepare(
+              `SELECT slug, reasons_json, note, updated_at, updated_by
+               FROM wq_admin_core_picks`
+            )
+            .all<any>();
+          return res.results || [];
+        } catch {
+          return [];
+        }
+      };
+
+      const [results, sopResults, corePickResults] = await Promise.all([
+        fetchMainRows(),
+        fetchSopReports(),
+        fetchCorePicks(),
+      ]);
+
+      const sopBySlug = new Map<string, any>();
+      for (const s of sopResults) {
+        if (s?.slug) {
+          sopBySlug.set(String(s.slug).trim().toLowerCase(), s);
+        }
+      }
+
+      const corePickBySlug = new Map<string, any>();
+      for (const p of corePickResults) {
+        if (p?.slug) {
+          corePickBySlug.set(String(p.slug).trim().toLowerCase(), p);
+        }
+      }
+
+      const rows: QuantFundCatalogRow[] = (results || []).map((r) => {
+        const slugKey = r.slug ? String(r.slug).trim().toLowerCase() : "";
+        const sr = slugKey ? sopBySlug.get(slugKey) : undefined;
+        const acp = slugKey ? corePickBySlug.get(slugKey) : undefined;
+
+        const hasSopReport = sr !== undefined ? true : Boolean(r.has_sop_report);
+        const sopMedal = sr !== undefined ? sr.medal_rating || null : r.sop_medal || null;
+        const sopPillarScore =
+          sr !== undefined
+            ? sr.pillar_score != null
+              ? Number(sr.pillar_score)
+              : null
+            : r.sop_pillar_score != null
+              ? Number(r.sop_pillar_score)
+              : null;
+        const sopValuationZone =
+          sr !== undefined ? sr.valuation_zone || null : r.sop_valuation_zone || null;
+        const sopReportDate = sr !== undefined ? sr.report_date || null : r.sop_report_date || null;
+        const sopValuationPct5y =
+          sr !== undefined
+            ? sr.valuation_pct_5y != null
+              ? Number(sr.valuation_pct_5y)
+              : null
+            : r.sop_valuation_pct_5y != null
+              ? Number(r.sop_valuation_pct_5y)
+              : null;
+        const sopDivYieldTtmRaw =
+          sr !== undefined ? sr.dividend_yield_ttm : r.sop_dividend_yield_ttm;
+        const sopDivSpreadRfRaw =
+          sr !== undefined ? sr.dividend_spread_rf : r.sop_dividend_spread_rf;
+        const sopRedFlagTop =
+          sr !== undefined ? sr.red_flag_top || null : r.sop_red_flag_top || null;
+
+        const isAdminCorePick = acp !== undefined ? true : Boolean(r.is_admin_core_pick);
+        const adminCoreReasons =
+          acp !== undefined
+            ? safeJsonArray(acp.reasons_json)
+            : safeJsonArray(r.admin_core_reasons_json);
+        const adminCoreNote =
+          acp !== undefined ? acp.note || null : r.admin_core_note || null;
+        const adminCoreUpdatedAt =
+          acp !== undefined ? acp.updated_at || null : r.admin_core_updated_at || null;
+        const adminCoreUpdatedBy =
+          acp !== undefined ? acp.updated_by || null : r.admin_core_updated_by || null;
+
+        const isBoxx =
+          (r.code && String(r.code).toUpperCase() === "BOXX") ||
+          (r.slug && String(r.slug).toUpperCase() === "BD_BOXX") ||
+          (r.isin && String(r.isin).toUpperCase() === "US00400A5063");
+        const isAccumulatorOrNonDist =
+          isBoxx ||
+          (r.is_distributing != null && !Boolean(r.is_distributing)) ||
+          /\b(acc|accumulation|accumulating)\b/i.test(`${r.name || ""} ${r.name_en || ""}`);
+
+        return {
+          slug: r.slug,
+          code: r.code || r.slug,
+          aia_code: r.aia_code || null,
+          isin: r.isin || null,
+          yahoo_ticker: r.yahoo_ticker || null,
+          cn_code: r.cn_code || null,
+          name: r.name,
+          name_en: r.name_en || null,
+          manager: r.manager || null,
+          asset_class: r.asset_class,
+          ilas_platform: r.ilas_platform || null,
+          currency: normalizeMinorCurrency(r.currency).currency,
+          risk_class: r.risk_class || null,
+          morningstar_stars: r.morningstar_stars != null ? Number(r.morningstar_stars) : null,
+          fee_pct:
+            r.fee_pct != null && Number(r.fee_pct) >= 0 && Number(r.fee_pct) <= 5
+              ? Number(r.fee_pct)
+              : null,
+          role: r.role || null,
+          fit_plans: safeJsonArray(r.fit_plans_json),
+          tags: safeJsonArray(r.tags_json),
+          commentary: r.commentary || null,
+          twin_code: r.twin_code || null,
+          is_distributing: Boolean(r.is_distributing),
+          benchmark_code: r.benchmark_code || "SPY",
+          primary_source: r.primary_source || "none",
+          data_tier: r.data_tier || "U",
+          is_trackable: Boolean(r.is_trackable),
+          status: r.status || "active",
+          duration:
+            r.duration != null && Number(r.duration) >= -5 && Number(r.duration) <= 40
+              ? Number(r.duration)
+              : null,
+          yield_pct:
+            isAccumulatorOrNonDist
+              ? 0
+              : r.yield_pct != null && Number(r.yield_pct) > 0 && Number(r.yield_pct) <= 25
+                ? Number(r.yield_pct)
+                : null,
+          avg_rating: r.avg_rating || null,
+          credit_quality: r.credit_quality || null,
+          morningstar_url: r.morningstar_url || null,
+          top_holding_keys: extractHoldingKeys(r.top_holdings_json),
+          top_holdings: extractTopHoldingsList(r.top_holdings_json),
+          xray_profile: safeJsonObject(r.xray_profile_json),
+          as_of_date: r.as_of_date || null,
+          valuation_date: r.valuation_date || null,
+          latest_nav: r.latest_nav != null ? Number(r.latest_nav) : null,
+          ret_1m: r.ret_1m != null ? Number(r.ret_1m) : null,
+          ret_3m: r.ret_3m != null ? Number(r.ret_3m) : null,
+          ret_6m: r.ret_6m != null ? Number(r.ret_6m) : null,
+          ret_ytd: r.ret_ytd != null ? Number(r.ret_ytd) : null,
+          ret_1y: r.ret_1y != null ? Number(r.ret_1y) : null,
+          ret_3y_ann: r.ret_3y_ann != null ? Number(r.ret_3y_ann) : null,
+          ret_5y_ann: r.ret_5y_ann != null ? Number(r.ret_5y_ann) : null,
+          vol_1y: r.vol_1y != null ? Number(r.vol_1y) : null,
+          vol_3y: r.vol_3y != null ? Number(r.vol_3y) : null,
+          max_dd_1y: r.max_dd_1y != null ? Number(r.max_dd_1y) : null,
+          max_dd_3y: r.max_dd_3y != null ? Number(r.max_dd_3y) : null,
+          max_dd_5y: r.max_dd_5y != null ? Number(r.max_dd_5y) : null,
+          dd_recovery_days: r.dd_recovery_days != null ? Number(r.dd_recovery_days) : null,
+          sharpe_3y: r.sharpe_3y != null ? Number(r.sharpe_3y) : null,
+          sortino_3y: r.sortino_3y != null ? Number(r.sortino_3y) : null,
+          calmar_3y: r.calmar_3y != null ? Number(r.calmar_3y) : null,
+          beta_3y: r.beta_3y != null ? Number(r.beta_3y) : null,
+          alpha_3y: r.alpha_3y != null ? Number(r.alpha_3y) : null,
+          r2_3y: r.r2_3y != null ? Number(r.r2_3y) : null,
+          ir_3y: r.ir_3y != null ? Number(r.ir_3y) : null,
+          div_yield_ttm:
+            isAccumulatorOrNonDist
+              ? 0
+              : r.div_yield_ttm != null && Number(r.div_yield_ttm) > 0 && Number(r.div_yield_ttm) < 0.25
+                ? Number(r.div_yield_ttm)
+                : sopDivYieldTtmRaw != null && Number(sopDivYieldTtmRaw) > 0 && Number(sopDivYieldTtmRaw) < 25
+                  ? Number(sopDivYieldTtmRaw) / 100
+                  : r.yield_pct != null && Number(r.yield_pct) > 0 && Number(r.yield_pct) < 25
+                    ? Number(r.yield_pct) / 100
+                    : r.div_yield_ttm != null && Number(r.div_yield_ttm) === 0
+                      ? 0
+                      : null,
+          peer_rank_pct: r.peer_rank_pct != null ? Number(r.peer_rank_pct) : null,
+          quant_score: r.quant_score != null ? Number(r.quant_score) : null,
+          quant_grade: r.quant_grade || null,
+          obs_days: Number(r.obs_days || 0),
+          anomalies: safeJsonArray(r.anomalies_json),
+          has_sop_report: hasSopReport,
+          sop_medal: sopMedal,
+          sop_pillar_score: sopPillarScore,
+          sop_valuation_zone: sopValuationZone,
+          sop_report_date: sopReportDate,
+          sop_valuation_pct_5y: sopValuationPct5y,
+          sop_dividend_yield_ttm:
+            isBoxx
+              ? 0
+              : sopDivYieldTtmRaw != null
+                ? Number(sopDivYieldTtmRaw)
+                : null,
+          sop_dividend_spread_rf:
+            isBoxx
+              ? null
+              : sopDivSpreadRfRaw != null
+                ? Number(sopDivSpreadRfRaw)
+                : null,
+          sop_red_flag_top: sopRedFlagTop,
+          research_queue_status: r.research_queue_status || null,
+          research_priority: r.research_priority || null,
+          research_admin_note: r.research_admin_note || null,
+          research_notes: extractRequesterNotes(r.research_requesters_json, r.research_admin_note),
+          research_request_count: Number(r.research_request_count || 0),
+          research_requester_ids: extractRequesterIds(r.research_requesters_json),
+          is_admin_core_pick: isAdminCorePick,
+          admin_core_reasons: adminCoreReasons,
+          admin_core_note: adminCoreNote,
+          admin_core_updated_at: adminCoreUpdatedAt,
+          admin_core_updated_by: adminCoreUpdatedBy,
+        };
+      });
 
     const lookup = new Map<string, QuantFundCatalogRow>();
     // 1. 共享别名键（isin / yahoo_ticker / cn_code / code）：信息丰富度更高的份额优先胜出
@@ -617,14 +701,22 @@ export async function loadQuantCatalog(db: D1Database): Promise<{
     // Reference rowBySlug to silence any unused warning if needed
     void rowBySlug;
 
-    if (rows.length > 0) {
+    if (rows.length > 0 && catalogGeneration === gen) {
       catalogCache = { rows, lookup, expiresAt: Date.now() + CATALOG_TTL_MS };
     }
     return { rows, lookup };
   } catch (err: any) {
     console.error("loadQuantCatalog error:", err);
     return { rows: [], lookup: new Map() };
+  } finally {
+    if (catalogGeneration === gen) {
+      catalogInFlight = null;
+    }
   }
+  })();
+
+  catalogInFlight = loader;
+  return loader;
 }
 
 export async function resolveQuantFund(

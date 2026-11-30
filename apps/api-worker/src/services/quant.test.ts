@@ -2296,3 +2296,162 @@ describe("HK Broker platform product scope (hk_broker)", () => {
     expect(activeIds).toContain("AGG");
   });
 });
+
+describe("loadQuantCatalog D1 read optimization", () => {
+  beforeEach(() => {
+    clearQuantStoreCaches();
+  });
+
+  it("coalesces concurrent cold-cache resolveQuantFund calls into a single D1 fetch", async () => {
+    let mainQueryCount = 0;
+    let sopQueryCount = 0;
+    let coreQueryCount = 0;
+
+    const funds = [
+      { slug: "US_SPY", code: "SPY", name: "SPDR S&P 500", asset_class: "股票", currency: "USD", is_trackable: 1 },
+      { slug: "US_QQQ", code: "QQQ", name: "Invesco QQQ", asset_class: "股票", currency: "USD", is_trackable: 1 },
+      { slug: "BD_AGG", code: "AGG", name: "iShares Core US Aggregate", asset_class: "固定收益", currency: "USD", is_trackable: 1 },
+    ];
+
+    const db = {
+      prepare: (sql: string) => ({
+        all: async <T = any>() => {
+          await new Promise((r) => setTimeout(r, 15));
+          if (sql.includes("FROM wq_funds f")) {
+            mainQueryCount++;
+            return { results: funds as T[] };
+          }
+          if (sql.includes("FROM wq_fund_sop_reports")) {
+            sopQueryCount++;
+            return { results: [] as T[] };
+          }
+          if (sql.includes("FROM wq_admin_core_picks")) {
+            coreQueryCount++;
+            return { results: [] as T[] };
+          }
+          return { results: [] as T[] };
+        },
+      }),
+    } as unknown as D1Database;
+
+    const [a, b, c] = await Promise.all([
+      resolveQuantFund(db, "SPY"),
+      resolveQuantFund(db, "QQQ"),
+      resolveQuantFund(db, "AGG"),
+    ]);
+
+    expect(a?.slug).toBe("US_SPY");
+    expect(b?.slug).toBe("US_QQQ");
+    expect(c?.slug).toBe("BD_AGG");
+    expect(mainQueryCount).toBe(1);
+    expect(sopQueryCount).toBe(1);
+    expect(coreQueryCount).toBe(1);
+  });
+
+  it("merges wq_fund_sop_reports and wq_admin_core_picks case-insensitively without COLLATE NOCASE SQL", async () => {
+    const executedSql: string[] = [];
+    const db = {
+      prepare: (sql: string) => {
+        executedSql.push(sql);
+        return {
+          all: async <T = any>() => {
+            if (sql.includes("FROM wq_funds f")) {
+              return {
+                results: [
+                  { slug: "US_SCHD", code: "SCHD", name: "Schwab US Dividend", asset_class: "股票", currency: "USD", is_trackable: 1 },
+                ] as T[],
+              };
+            }
+            if (sql.includes("FROM wq_fund_sop_reports")) {
+              return {
+                results: [
+                  {
+                    slug: "us_schd",
+                    medal_rating: "Gold",
+                    pillar_score: 4.5,
+                    valuation_zone: "低估机会",
+                    report_date: "2026-11-29",
+                    valuation_pct_5y: 22.5,
+                    dividend_yield_ttm: 3.8,
+                    dividend_spread_rf: -0.4,
+                    red_flag_top: null,
+                  },
+                ] as T[],
+              };
+            }
+            if (sql.includes("FROM wq_admin_core_picks")) {
+              return {
+                results: [
+                  {
+                    slug: "Us_Schd",
+                    reasons_json: JSON.stringify(["核心红利底仓"]),
+                    note: "长期持有",
+                    updated_at: "2026-11-29T10:00:00Z",
+                    updated_by: "admin",
+                  },
+                ] as T[],
+              };
+            }
+            return { results: [] as T[] };
+          },
+        };
+      },
+    } as unknown as D1Database;
+
+    const { lookup } = await loadQuantCatalog(db);
+    const schd = lookup.get("SCHD");
+
+    expect(executedSql.some((s) => /COLLATE\s+NOCASE/i.test(s))).toBe(false);
+    expect(schd?.has_sop_report).toBe(true);
+    expect(schd?.sop_medal).toBe("Gold");
+    expect(schd?.sop_pillar_score).toBe(4.5);
+    expect(schd?.is_admin_core_pick).toBe(true);
+    expect(schd?.admin_core_reasons).toEqual(["核心红利底仓"]);
+    expect(schd?.admin_core_note).toBe("长期持有");
+  });
+
+  it("prevents stale in-flight load from populating cache after clearQuantStoreCaches()", async () => {
+    let round = 0;
+    let releaseFirst!: () => void;
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+
+    const db = {
+      prepare: (sql: string) => ({
+        all: async <T = any>() => {
+          if (sql.includes("FROM wq_funds f")) {
+            round++;
+            const currentRound = round;
+            if (currentRound === 1) {
+              await firstGate;
+              return {
+                results: [
+                  { slug: "OLD_FUND", code: "OLD", name: "Stale Fund", asset_class: "股票", currency: "USD", is_trackable: 1 },
+                ] as T[],
+              };
+            }
+            return {
+              results: [
+                { slug: "NEW_FUND", code: "NEW", name: "Fresh Fund", asset_class: "股票", currency: "USD", is_trackable: 1 },
+              ] as T[],
+            };
+          }
+          return { results: [] as T[] };
+        },
+      }),
+    } as unknown as D1Database;
+
+    const stalePromise = loadQuantCatalog(db);
+    // Invalidate while round 1 is still pending
+    clearQuantStoreCaches();
+    releaseFirst();
+    await stalePromise;
+
+    // Next call must NOT serve stale round 1 cache; it must query round 2
+    const fresh = await loadQuantCatalog(db);
+    expect(round).toBe(2);
+    expect(fresh.lookup.get("NEW")?.name).toBe("Fresh Fund");
+    expect(fresh.lookup.get("OLD")).toBeUndefined();
+  });
+});

@@ -41,29 +41,30 @@ function createMockDb(state: MockFundSopState): D1Database {
       },
       all: async <T = unknown>() => {
         if (sql.includes("FROM wq_funds f")) {
-          const joined = state.wq_funds.map((f) => {
-            const sr = state.wq_fund_sop_reports[f.slug];
+          const rows = state.wq_funds.map((f) => {
             const rq = state.wq_fund_research_queue[f.slug];
-            const acp = state.wq_admin_core_picks[f.slug];
             return {
               ...f,
-              has_sop_report: sr ? 1 : 0,
-              sop_medal: sr?.medal_rating || null,
-              sop_pillar_score: sr?.pillar_score ?? null,
-              sop_valuation_zone: sr?.valuation_zone || null,
-              sop_report_date: sr?.report_date || null,
-              sop_red_flag_top: sr?.red_flag_top || null,
               research_queue_status: rq?.status || null,
               research_request_count: rq?.request_count || 0,
               research_requesters_json: rq?.requesters_json || null,
-              is_admin_core_pick: acp ? 1 : 0,
-              admin_core_reasons_json: acp?.reasons_json || null,
-              admin_core_note: acp?.note || null,
-              admin_core_updated_at: acp?.updated_at || null,
-              admin_core_updated_by: acp?.updated_by || null,
             };
           });
-          return { results: joined as T[], success: true, meta: {} as any };
+          return { results: rows as T[], success: true, meta: {} as any };
+        }
+        if (sql.includes("FROM wq_fund_sop_reports")) {
+          return {
+            results: Object.values(state.wq_fund_sop_reports) as T[],
+            success: true,
+            meta: {} as any,
+          };
+        }
+        if (sql.includes("FROM wq_admin_core_picks")) {
+          return {
+            results: Object.values(state.wq_admin_core_picks) as T[],
+            success: true,
+            meta: {} as any,
+          };
         }
         if (sql.includes("FROM wq_fund_research_queue rq")) {
           const rows = Object.values(state.wq_fund_research_queue).map((rq) => {
