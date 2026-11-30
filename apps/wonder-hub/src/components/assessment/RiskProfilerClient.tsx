@@ -296,6 +296,10 @@ export default function RiskProfilerClient() {
 
   const [cloudSaving, setCloudSaving] = useState(false);
   const [cloudError, setCloudError] = useState("");
+  const [isDemoPreview, setIsDemoPreview] = useState(false);
+  const [showResubmitForm, setShowResubmitForm] = useState(false);
+  const [bypassGateOnError, setBypassGateOnError] = useState(false);
+  const nameInputRef = useRef<HTMLInputElement | null>(null);
 
   const notify = (msg: string) => {
     setToast(msg);
@@ -383,11 +387,17 @@ export default function RiskProfilerClient() {
   const totalCount = QUESTIONS.length;
   const doneCount = useMemo(() => countAnswered(state.answers), [state.answers]);
   const pct = Math.round((doneCount / totalCount) * 100);
+  const allRequiredDone = useMemo(
+    () => findMissingInScope(state.answers, null).length === 0,
+    [state.answers]
+  );
 
   const evaluation = useMemo(() => {
     if (!state.showReport) return null;
     return evaluateProfile(state.answers);
   }, [state.showReport, state.answers]);
+
+  const isUnlocked = Boolean(state.savedProfileId) || isDemoPreview || bypassGateOnError;
 
   const scrollToCard = (qId: string) => {
     setMissingHighlightId(qId);
@@ -399,6 +409,9 @@ export default function RiskProfilerClient() {
 
   const selectSingle = (qId: string, optKey: string) => {
     setMissingHighlightId(null);
+    setIsDemoPreview(false);
+    setBypassGateOnError(false);
+    setShowResubmitForm(false);
     setState((prev) => ({
       ...prev,
       savedProfileId: "",
@@ -407,6 +420,9 @@ export default function RiskProfilerClient() {
   };
 
   const toggleMulti = (groupKey: "Q21A" | "Q21B", optKey: string) => {
+    setIsDemoPreview(false);
+    setBypassGateOnError(false);
+    setShowResubmitForm(false);
     setState((prev) => {
       const existing = Array.isArray(prev.answers[groupKey])
         ? [...(prev.answers[groupKey] as string[])]
@@ -454,13 +470,23 @@ export default function RiskProfilerClient() {
       return;
     }
     setCloudError("");
+    setIsDemoPreview(false);
+    setBypassGateOnError(false);
     setState((prev) => ({ ...prev, showReport: true }));
     window.scrollTo({ top: 0, behavior: "smooth" });
+    if (!state.savedProfileId) {
+      setTimeout(() => {
+        nameInputRef.current?.focus();
+      }, 150);
+    }
   };
 
   const handleReset = () => {
     setCloudError("");
     setMissingHighlightId(null);
+    setIsDemoPreview(false);
+    setBypassGateOnError(false);
+    setShowResubmitForm(false);
     setState({
       ...DEFAULT_STATE,
       respondentName: loggedInUser?.name || "",
@@ -473,6 +499,9 @@ export default function RiskProfilerClient() {
     const demo = DEMO_PROFILES[key];
     if (!demo) return;
     setCloudError("");
+    setIsDemoPreview(true);
+    setBypassGateOnError(false);
+    setShowResubmitForm(false);
     setState((prev) => ({
       ...prev,
       answers: JSON.parse(JSON.stringify(demo.answers)),
@@ -488,6 +517,9 @@ export default function RiskProfilerClient() {
       notify("该历史记录不含完整题目答卷，无法直接重开");
       return;
     }
+    setIsDemoPreview(false);
+    setBypassGateOnError(false);
+    setShowResubmitForm(false);
     setState((prev) => ({
       ...prev,
       answers: { Q21A: [], Q21B: [], ...rec.payload.answers },
@@ -554,7 +586,13 @@ export default function RiskProfilerClient() {
     if (!evaluation) return;
     const name = state.respondentName.trim();
     if (!name) {
-      notify("请先填写您的称呼后再保存归档");
+      notify("请先填写您的称呼后再保存提交");
+      nameInputRef.current?.focus();
+      return;
+    }
+    const contact = state.contact.trim();
+    if (!contact) {
+      notify("请留下微信号、手机号或邮箱，方便顾问团队与您对接");
       return;
     }
     setCloudSaving(true);
@@ -569,8 +607,8 @@ export default function RiskProfilerClient() {
         headers,
         body: JSON.stringify({
           respondentName: name,
-          contact: state.contact.trim(),
-          email: state.contact.includes("@") ? state.contact.trim() : loggedInUser?.email || "",
+          contact,
+          email: contact.includes("@") ? contact : loggedInUser?.email || "",
           note: state.note.trim(),
           source: typeof window !== "undefined" && window.innerWidth <= 767 ? "wonder-hub-mobile" : "wonder-hub-desktop",
           payload,
@@ -580,8 +618,12 @@ export default function RiskProfilerClient() {
       if (!resp.ok || !data.ok) {
         throw new Error(data.message || data.detail || `HTTP ${resp.status}`);
       }
+      setIsDemoPreview(false);
+      setBypassGateOnError(false);
+      setShowResubmitForm(false);
       setState((prev) => ({ ...prev, savedProfileId: data.id }));
-      notify(`测评档案已保存 (${data.id})`);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      notify(`✅ 问卷已提交归档 (${data.id})，已为您解锁完整诊断报告！`);
       if (authToken) {
         fetch(`${API_BASE}/api/risk-profiles/mine`, {
           headers: { Authorization: `Bearer ${authToken}` },
@@ -875,19 +917,43 @@ export default function RiskProfilerClient() {
               })}
             </div>
 
+            {/* 作答完成提示卡 */}
+            {allRequiredDone && (state.allMode || state.currentStep === 4) && (
+              <div className="rp-completion-banner no-print flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div>
+                  <div className="inline-flex items-center gap-1.5 text-[11px] font-mono font-semibold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-emerald-700/10 text-emerald-800 border border-emerald-700/25 mb-1.5">
+                    🎉 22 题测评作答已完成
+                  </div>
+                  <h3 className="text-base font-semibold text-card-foreground">
+                    下一步：保存并提交问卷，获取完整三维风险心理诊断报告
+                  </h3>
+                  <p className="text-xs text-foreground/75 mt-1 leading-relaxed">
+                    提交后将生成专属档案编号并同步通知顾问/管理员团队，随即为您展开三轴风险预算、不可兼得三角与七大盲区扫描完整报告。
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleSubmitReport}
+                  className="shrink-0 px-5 py-3 rounded-xl bg-primary text-primary-foreground text-sm font-semibold hover:opacity-90 cursor-pointer"
+                >
+                  📥 前往保存并提交问卷 →
+                </button>
+              </div>
+            )}
+
             {/* 底部向导栏（移动端固定 Thumb Dock） */}
             <div id="wizardFooter" className="rp-wizard-footer no-print">
               {state.allMode ? (
                 <>
                   <div className="text-xs text-muted-foreground hidden sm:block">
-                    请确认必答题（Q1–Q20, Q22）均已勾选后生成三维诊断报告。
+                    请确认必答题（Q1–Q20, Q22）均已勾选后保存并提交问卷。
                   </div>
                   <button
                     type="button"
                     onClick={handleSubmitReport}
                     className="w-full sm:w-auto px-6 py-3 rounded-xl bg-primary text-primary-foreground text-sm font-semibold hover:opacity-90 cursor-pointer"
                   >
-                    📊 生成三维风险心理诊断报告 →
+                    📥 完成作答 · 前往保存并提交问卷 →
                   </button>
                 </>
               ) : (
@@ -908,7 +974,7 @@ export default function RiskProfilerClient() {
                     onClick={handleNextStep}
                     className="px-5 py-2.5 rounded-xl bg-primary text-primary-foreground text-sm font-semibold hover:opacity-90 cursor-pointer"
                   >
-                    {state.currentStep < 4 ? "下一阶段 →" : "📊 完成并生成报告 →"}
+                    {state.currentStep < 4 ? "下一阶段 →" : "📥 完成作答 · 前往提交问卷 →"}
                   </button>
                 </>
               )}
@@ -916,8 +982,147 @@ export default function RiskProfilerClient() {
           </div>
         )}
 
+        {/* ── 问卷提交归档引导门禁视图 ── */}
+        {state.showReport && evaluation && !isUnlocked && (
+          <div className="space-y-5 no-print">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <button
+                type="button"
+                onClick={() => setState((prev) => ({ ...prev, showReport: false }))}
+                className="px-3.5 py-2 rounded-xl border border-border bg-card text-xs md:text-sm font-medium hover:bg-muted cursor-pointer"
+              >
+                ← 返回检查 / 修改答案
+              </button>
+              <button
+                type="button"
+                onClick={handleReset}
+                className="px-3.5 py-2 rounded-xl border border-border bg-card text-xs md:text-sm font-medium hover:bg-muted text-muted-foreground cursor-pointer"
+              >
+                ↺ 清空重填
+              </button>
+            </div>
+
+            <div className="rp-gate-stepper">
+              <div className="rp-gate-step done">✓ 1. 完成 22 题三维测评</div>
+              <div className="rp-gate-step active">● 2. 保存并提交问卷归档</div>
+              <div className="rp-gate-step">○ 3. 解锁完整诊断报告</div>
+            </div>
+
+            <section className="rp-card rp-submit-gate-card">
+              <div className="text-[11px] font-mono uppercase tracking-wider text-primary font-semibold mb-1">
+                STEP 2 OF 3 · 测评已完成，请保存提交
+              </div>
+              <h2 className="text-xl md:text-2xl font-semibold text-card-foreground">
+                保存并提交您的风险偏好问卷
+              </h2>
+
+              <div className="mt-3 p-4 rounded-2xl bg-secondary/70 border border-border text-xs md:text-sm space-y-1.5 text-foreground/85 leading-relaxed">
+                <p>
+                  ✅ 已完成全部必答题作答，系统已完成<strong>「客观承受能力 × 主观心理容忍 × 收益目标强度」</strong>三轴分离测算与 7 类隐性行为冲突扫描
+                  （共识别 <strong className="font-mono text-primary">{evaluation.warnings.length}</strong> 项重点提示）。
+                </p>
+                <p className="text-muted-foreground">
+                  {loggedInUser
+                    ? `已识别登录账号（${loggedInUser.email}），请确认您的称呼与联系方式并点击下方提交：系统将生成专属风险档案编号、自动邮件通知管理员/顾问团队，并立即展开完整诊断报告。`
+                    : "请填写下方称呼与联系方式并点击提交：系统将为您建立专属风险档案、自动邮件通知管理员/顾问团队，并立即展开完整诊断报告。"}
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-5">
+                <div>
+                  <label className="block text-xs font-semibold text-foreground/85 mb-1.5">
+                    您的称呼 *
+                  </label>
+                  <input
+                    ref={nameInputRef}
+                    className="rp-cloud-input"
+                    type="text"
+                    maxLength={60}
+                    placeholder="例如：张先生 / Alice"
+                    value={state.respondentName}
+                    onChange={(e) =>
+                      setState((prev) => ({ ...prev, respondentName: e.target.value }))
+                    }
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-foreground/85 mb-1.5">
+                    联系方式（微信号 / 手机号 / 邮箱） *
+                  </label>
+                  <input
+                    className="rp-cloud-input"
+                    type="text"
+                    maxLength={80}
+                    placeholder="必填，方便顾问为您解读报告与跟进"
+                    value={state.contact}
+                    onChange={(e) =>
+                      setState((prev) => ({ ...prev, contact: e.target.value }))
+                    }
+                  />
+                </div>
+                <div className="md:col-span-2">
+                  <label className="block text-xs font-semibold text-foreground/85 mb-1.5">
+                    资金用途或备注说明（选填）
+                  </label>
+                  <input
+                    className="rp-cloud-input"
+                    type="text"
+                    maxLength={200}
+                    placeholder="例如：家庭稳健理财 / 退休现金流规划 / 美元配置"
+                    value={state.note}
+                    onChange={(e) =>
+                      setState((prev) => ({ ...prev, note: e.target.value }))
+                    }
+                  />
+                </div>
+              </div>
+
+              <div className="mt-5">
+                <button
+                  type="button"
+                  disabled={cloudSaving}
+                  onClick={handleSubmitCloud}
+                  className="w-full py-3.5 px-6 rounded-xl bg-primary text-primary-foreground text-sm md:text-base font-semibold hover:opacity-90 disabled:opacity-60 cursor-pointer shadow-sm"
+                >
+                  {cloudSaving
+                    ? "⏳ 正在保存提交并生成报告..."
+                    : "🚀 确认保存并提交问卷 · 立即查看完整报告 →"}
+                </button>
+                <p className="text-[11px] md:text-xs text-muted-foreground text-center mt-3">
+                  🔒 您的测评数据仅用于个人风险预算建档与专属顾问沟通，提交后支持导出 PDF / Markdown / JSON。
+                </p>
+              </div>
+
+              {cloudError && (
+                <div className="mt-4 p-4 rounded-xl border border-amber-700/35 bg-amber-950/5 text-xs md:text-sm space-y-2.5">
+                  <div className="font-medium text-amber-900">
+                    ⚠️ 云端保存暂时遇到网络问题（{cloudError}）
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      disabled={cloudSaving}
+                      onClick={handleSubmitCloud}
+                      className="px-3.5 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-semibold cursor-pointer"
+                    >
+                      🔄 重试提交
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setBypassGateOnError(true)}
+                      className="px-3.5 py-2 rounded-lg border border-border bg-background hover:bg-muted text-xs font-medium cursor-pointer"
+                    >
+                      暂先离线查看报告（稍后可在报告顶部重新提交）
+                    </button>
+                  </div>
+                </div>
+              )}
+            </section>
+          </div>
+        )}
+
         {/* ── 诊断结果报告视图 ── */}
-        {state.showReport && evaluation && (
+        {state.showReport && evaluation && isUnlocked && (
           <div className="space-y-5">
             {/* 操作栏 */}
             <div className="flex flex-wrap items-center justify-between gap-2 no-print">
@@ -962,97 +1167,183 @@ export default function RiskProfilerClient() {
               </div>
             </div>
 
-            {/* 云端保存档案卡 */}
-            <div className="rp-card no-print border-primary/30">
-              <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+            {/* 档案状态提示卡（已提交确认 / 演示预览 / 离线降级补交） */}
+            {isDemoPreview && !state.savedProfileId ? (
+              <div className="rp-card no-print border-primary/30 bg-primary/5 flex flex-wrap items-center justify-between gap-3">
                 <div>
-                  <div className="text-sm md:text-base font-semibold text-card-foreground">
-                    ☁️ 保存测评档案至 Wonder 云端（用于后续复盘与专属沟通）
+                  <div className="text-sm font-semibold text-card-foreground">
+                    🧪 当前正在预览系统内置演示画像
                   </div>
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    {loggedInUser
-                      ? `已识别登录账号（${loggedInUser.email}），保存后将自动归入您的个人档案。`
-                      : "无需强制注册，填写称呼与可选联系方式即可生成唯一档案编号。"}
+                    演示数据不会归档或发送邮件通知；如需获得个人专属风险档案，请清空并完成本人测评。
                   </p>
-                </div>
-                {state.savedProfileId && (
-                  <span className="px-3 py-1 rounded-full text-xs font-mono font-semibold bg-emerald-700/10 text-emerald-800 border border-emerald-700/30">
-                    已归档 · {state.savedProfileId}
-                  </span>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
-                <div>
-                  <label className="block text-xs font-medium text-foreground/80 mb-1">
-                    您的称呼 *
-                  </label>
-                  <input
-                    className="rp-cloud-input"
-                    type="text"
-                    maxLength={60}
-                    placeholder="例如：张先生 / Alice"
-                    value={state.respondentName}
-                    onChange={(e) =>
-                      setState((prev) => ({ ...prev, respondentName: e.target.value, savedProfileId: "" }))
-                    }
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-foreground/80 mb-1">
-                    微信 / 邮箱 / 手机（选填）
-                  </label>
-                  <input
-                    className="rp-cloud-input"
-                    type="text"
-                    maxLength={80}
-                    placeholder="方便匹配沟通"
-                    value={state.contact}
-                    onChange={(e) =>
-                      setState((prev) => ({ ...prev, contact: e.target.value, savedProfileId: "" }))
-                    }
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-foreground/80 mb-1">
-                    资金用途备注（选填）
-                  </label>
-                  <input
-                    className="rp-cloud-input"
-                    type="text"
-                    maxLength={200}
-                    placeholder="例如：退休现金流 / 教育金"
-                    value={state.note}
-                    onChange={(e) =>
-                      setState((prev) => ({ ...prev, note: e.target.value, savedProfileId: "" }))
-                    }
-                  />
                 </div>
                 <button
                   type="button"
-                  disabled={cloudSaving || Boolean(state.savedProfileId)}
-                  onClick={handleSubmitCloud}
-                  className="h-[44px] px-4 rounded-xl bg-primary text-primary-foreground text-sm font-semibold hover:opacity-90 disabled:opacity-60 cursor-pointer"
+                  onClick={handleReset}
+                  className="px-4 py-2 rounded-xl bg-primary text-primary-foreground text-xs font-semibold hover:opacity-90 cursor-pointer"
                 >
-                  {cloudSaving
-                    ? "⏳ 正在保存..."
-                    : state.savedProfileId
-                    ? "✓ 已保存归档"
-                    : "☁️ 保存我的测评档案"}
+                  ↺ 清空并开始我本人的风险测评
                 </button>
               </div>
+            ) : state.savedProfileId ? (
+              <div className="rp-card no-print border-emerald-700/30 bg-emerald-950/5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm md:text-base font-semibold text-emerald-900">
+                        ✅ 问卷已成功保存提交 · 档案编号：
+                        <span className="font-mono">{state.savedProfileId}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => copyTextSafe(state.savedProfileId, "已复制档案编号")}
+                        className="px-2.5 py-0.5 rounded-lg border border-emerald-700/30 bg-white/80 text-[11px] font-medium text-emerald-900 hover:bg-white cursor-pointer"
+                      >
+                        📋 复制编号
+                      </button>
+                    </div>
+                    <p className="text-xs text-foreground/75 mt-1">
+                      提交人：{state.respondentName || "—"} ｜ 联系方式：{state.contact || "—"} ｜ 📩
+                      已同步通知管理员与顾问团队
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowResubmitForm((v) => !v)}
+                    className="px-3 py-1.5 rounded-xl border border-border bg-card text-xs font-medium hover:bg-muted cursor-pointer"
+                  >
+                    {showResubmitForm ? "收起表单 ▲" : "✏️ 更新联系信息并重新提交"}
+                  </button>
+                </div>
 
-              {state.savedProfileId && (
-                <div className="mt-2.5 text-xs text-emerald-800 font-medium">
-                  ✅ 已成功归档至云端！档案编号：<span className="font-mono">{state.savedProfileId}</span>
+                {showResubmitForm && (
+                  <div className="mt-4 pt-4 border-t border-emerald-700/20">
+                    <div className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
+                      <div>
+                        <label className="block text-xs font-medium text-foreground/80 mb-1">
+                          您的称呼 *
+                        </label>
+                        <input
+                          className="rp-cloud-input"
+                          type="text"
+                          maxLength={60}
+                          placeholder="例如：张先生 / Alice"
+                          value={state.respondentName}
+                          onChange={(e) =>
+                            setState((prev) => ({ ...prev, respondentName: e.target.value }))
+                          }
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-foreground/80 mb-1">
+                          联系方式 *
+                        </label>
+                        <input
+                          className="rp-cloud-input"
+                          type="text"
+                          maxLength={80}
+                          placeholder="微信号 / 手机号 / 邮箱"
+                          value={state.contact}
+                          onChange={(e) =>
+                            setState((prev) => ({ ...prev, contact: e.target.value }))
+                          }
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-medium text-foreground/80 mb-1">
+                          资金用途备注（选填）
+                        </label>
+                        <input
+                          className="rp-cloud-input"
+                          type="text"
+                          maxLength={200}
+                          placeholder="例如：退休现金流 / 教育金"
+                          value={state.note}
+                          onChange={(e) =>
+                            setState((prev) => ({ ...prev, note: e.target.value }))
+                          }
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        disabled={cloudSaving}
+                        onClick={handleSubmitCloud}
+                        className="h-[44px] px-4 rounded-xl bg-primary text-primary-foreground text-sm font-semibold hover:opacity-90 disabled:opacity-60 cursor-pointer"
+                      >
+                        {cloudSaving ? "⏳ 正在提交..." : "☁️ 重新提交归档"}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="rp-card no-print border-amber-700/35 bg-amber-950/5">
+                <div className="text-sm font-semibold text-amber-900 mb-2">
+                  ⚠️ 当前报告尚未成功归档至云端（处于离线临时预览状态）
                 </div>
-              )}
-              {cloudError && (
-                <div className="mt-2.5 text-xs text-amber-800">
-                  ⚠️ 云端保存未成功（{cloudError}）。您仍可使用上方「复制 Markdown」或「导出约束 JSON」留存。
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-3 items-end">
+                  <div>
+                    <label className="block text-xs font-medium text-foreground/80 mb-1">
+                      您的称呼 *
+                    </label>
+                    <input
+                      className="rp-cloud-input"
+                      type="text"
+                      maxLength={60}
+                      placeholder="例如：张先生 / Alice"
+                      value={state.respondentName}
+                      onChange={(e) =>
+                        setState((prev) => ({ ...prev, respondentName: e.target.value }))
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-foreground/80 mb-1">
+                      联系方式 *
+                    </label>
+                    <input
+                      className="rp-cloud-input"
+                      type="text"
+                      maxLength={80}
+                      placeholder="微信号 / 手机号 / 邮箱"
+                      value={state.contact}
+                      onChange={(e) =>
+                        setState((prev) => ({ ...prev, contact: e.target.value }))
+                      }
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-medium text-foreground/80 mb-1">
+                      资金用途备注（选填）
+                    </label>
+                    <input
+                      className="rp-cloud-input"
+                      type="text"
+                      maxLength={200}
+                      placeholder="例如：退休现金流 / 教育金"
+                      value={state.note}
+                      onChange={(e) =>
+                        setState((prev) => ({ ...prev, note: e.target.value }))
+                      }
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={cloudSaving}
+                    onClick={handleSubmitCloud}
+                    className="h-[44px] px-4 rounded-xl bg-primary text-primary-foreground text-sm font-semibold hover:opacity-90 disabled:opacity-60 cursor-pointer"
+                  >
+                    {cloudSaving ? "⏳ 正在保存..." : "🔄 重新提交归档"}
+                  </button>
                 </div>
-              )}
-            </div>
+                {cloudError && (
+                  <div className="mt-2 text-xs text-amber-800">
+                    最近一次错误：{cloudError}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Hero KPI 卡片 */}
             <section className="rp-card bg-gradient-to-br from-card to-secondary/50">

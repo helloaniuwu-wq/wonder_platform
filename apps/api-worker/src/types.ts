@@ -16,6 +16,7 @@ export interface Env {
   DEEPSEEK_BASE_URL: string;
   DEEPSEEK_MODEL: string;
   RESEND_API_KEY?: string;
+  RESEND_FROM_EMAIL?: string;
   ADMIN_EMAIL?: string;
   ALERT_WEBHOOK_URL?: string;
   // 官网公开接口（routes/public.ts）所需

@@ -202,6 +202,67 @@
   font-size: 14px;
 }
 
+.rp-completion-banner {
+  margin-top: 20px;
+  padding: 18px 20px;
+  border-radius: 18px;
+  border: 1.5px solid rgba(37, 99, 168, 0.35);
+  background: linear-gradient(135deg, rgba(37, 99, 168, 0.08), rgba(27, 77, 62, 0.05));
+}
+
+.rp-gate-stepper {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.rp-gate-step {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--card);
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  text-align: center;
+}
+
+.rp-gate-step.done {
+  background: rgba(27, 77, 62, 0.08);
+  border-color: rgba(27, 77, 62, 0.32);
+  color: #1b4d3e;
+  font-weight: 600;
+}
+
+.rp-gate-step.active {
+  background: rgba(37, 99, 168, 0.1);
+  border-color: var(--primary);
+  color: var(--primary);
+  font-weight: 700;
+  box-shadow: 0 0 0 1px rgba(37, 99, 168, 0.14);
+}
+
+.rp-submit-gate-card {
+  border-color: rgba(37, 99, 168, 0.38);
+  background: linear-gradient(180deg, #ffffff 0%, var(--card) 100%);
+  box-shadow: 0 10px 28px rgba(37, 99, 168, 0.08);
+}
+
+@media (max-width: 767px) {
+  .rp-gate-stepper {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .rp-gate-step {
+    justify-content: flex-start;
+    text-align: left;
+  }
+}
+
 @media (max-width: 767px) {
   .rp-shell {
     padding: 18px 14px 104px;

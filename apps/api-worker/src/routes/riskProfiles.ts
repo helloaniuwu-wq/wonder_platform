@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { Env, Variables } from "../types";
 import { getOptionalUser, HttpError, requireUser } from "../utils/auth";
 import { writeAuditLog } from "../utils/audit";
+import { sendRiskProfileAdminEmail } from "../services/riskProfileNotifier";
 
 type Ctx = { Bindings: Env; Variables: Variables };
 export const riskProfilesRouter = new Hono<Ctx>();
@@ -234,6 +235,54 @@ riskProfilesRouter.post("/risk-profiles", async (c) => {
       createdAt
     )
     .run();
+
+  const labConstraints = (payload.fis_lab_constraints || {}) as Record<string, any>;
+  const notifyTask = sendRiskProfileAdminEmail(c.env, {
+    id,
+    createdAt,
+    respondentName,
+    contact,
+    email,
+    note,
+    source,
+    clientUser: authUser ? { id: authUser.id, name: authUser.name, email: authUser.email } : null,
+    effectiveLevel: effLevel,
+    effectiveLabel: String(axes?.effective?.label || `L${effLevel}`),
+    bottleneck: String(axes?.effective?.bottleneck || ""),
+    capLevel,
+    capScore,
+    tolLevel,
+    tolScore,
+    reqLevel,
+    horizonCapPct,
+    archetype,
+    ipsType,
+    warnings: warningsArr,
+    maxDrawdownBudgetPct:
+      labConstraints.max_drawdown_budget_pct !== undefined
+        ? Number(labConstraints.max_drawdown_budget_pct)
+        : undefined,
+    insomniaDrawdownPct:
+      labConstraints.insomnia_drawdown_pct !== undefined
+        ? Number(labConstraints.insomnia_drawdown_pct)
+        : undefined,
+    targetVolMinPct:
+      labConstraints.target_vol_min_pct !== undefined
+        ? Number(labConstraints.target_vol_min_pct)
+        : undefined,
+    targetVolMaxPct:
+      labConstraints.target_vol_max_pct !== undefined
+        ? Number(labConstraints.target_vol_max_pct)
+        : undefined,
+  }).catch((err) => {
+    console.error("[risk-profiles] Unexpected admin notification error:", err);
+  });
+
+  try {
+    c.executionCtx.waitUntil(notifyTask);
+  } catch {
+    await notifyTask;
+  }
 
   return c.json(
     {

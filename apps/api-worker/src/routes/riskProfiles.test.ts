@@ -1,7 +1,8 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import app from "../index";
 import { createAccessToken } from "../utils/auth";
 import { resetRiskProfileRateLimiter } from "./riskProfiles";
+import { sendRiskProfileAdminEmail } from "../services/riskProfileNotifier";
 import type { Env } from "../types";
 
 interface MockState {
@@ -254,6 +255,10 @@ describe("riskProfiles routes", () => {
   let state: MockState;
   let env: Env;
 
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   beforeEach(() => {
     resetRiskProfileRateLimiter();
     state = {
@@ -495,5 +500,144 @@ describe("riskProfiles routes", () => {
     expect(adminDel.status).toBe(200);
     expect(state.risk_profiles.some((r) => r.id === "RP-20261130-GUEST1")).toBe(false);
     expect(state.audit_logs.some((l) => l.action === "DELETE_RISK_PROFILE")).toBe(true);
+  });
+
+  it("sends escaped admin email notification to ADMIN_EMAIL via Resend on POST /api/risk-profiles", async () => {
+    const state: MockState = {
+      users: {},
+      advisor_clients: [],
+      risk_profiles: [],
+      audit_logs: [],
+    };
+    const db = createMockDb(state);
+    const env: Env = {
+      ...makeEnv(db),
+      RESEND_API_KEY: "re_test_123456",
+      ADMIN_EMAIL: "27050016@qq.com",
+    };
+
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      new Response(JSON.stringify({ id: "email-ok-1" }), { status: 200 })
+    );
+
+    const res = await app.fetch(
+      new Request("http://localhost/api/risk-profiles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          respondentName: "Alice <VIP>",
+          contact: "alice@example.com",
+          email: "alice@example.com",
+          note: "Test & Note",
+          source: "wonder-hub-desktop",
+          payload: samplePayload(3),
+        }),
+      }),
+      env
+    );
+
+    expect(res.status).toBe(201);
+    const body = (await res.json()) as any;
+    expect(body.ok).toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe("https://api.resend.com/emails");
+    const sentPayload = JSON.parse(String(init?.body || "{}"));
+    expect(sentPayload.to).toEqual(["27050016@qq.com"]);
+    expect(sentPayload.reply_to).toBe("alice@example.com");
+    expect(sentPayload.subject).toContain("Alice <VIP>");
+    expect(sentPayload.subject).toContain(body.id);
+    expect(sentPayload.html).toContain("Alice &lt;VIP&gt;");
+    expect(sentPayload.html).toContain("Test &amp; Note");
+  });
+
+  it("falls back to onboarding@resend.dev when primary domain sender returns 403", async () => {
+    const state: MockState = { users: {}, advisor_clients: [], risk_profiles: [], audit_logs: [] };
+    const env: Env = {
+      ...makeEnv(createMockDb(state)),
+      RESEND_API_KEY: "re_test_123456",
+      ADMIN_EMAIL: "27050016@qq.com",
+    };
+
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(new Response(JSON.stringify({ message: "Domain not verified" }), { status: 403 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ id: "email-fallback-1" }), { status: 200 }));
+
+    const result = await sendRiskProfileAdminEmail(env, {
+      id: "RP-20261130-FALLBK",
+      createdAt: "2026-11-30 15:30:00",
+      respondentName: "Bob",
+      contact: "wechat_bob",
+      email: "",
+      note: "",
+      source: "wonder-hub-mobile",
+      clientUser: null,
+      effectiveLevel: 2,
+      effectiveLabel: "L2 稳健现金流型",
+      bottleneck: "主观心理情绪受限",
+      capLevel: 3,
+      capScore: 52,
+      tolLevel: 2,
+      tolScore: 41,
+      reqLevel: 4,
+      horizonCapPct: 60,
+      archetype: "踏空焦虑型",
+      ipsType: "企业主 / 资产已集中型",
+      warnings: ["GAP_EXPECTATION"],
+    });
+
+    expect(result).toEqual({ sent: true, status: 200, fallbackUsed: true });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const secondPayload = JSON.parse(String(fetchMock.mock.calls[1][1]?.body || "{}"));
+    expect(secondPayload.from).toBe("WONDER Platform <onboarding@resend.dev>");
+  });
+
+  it("still persists profile (201) when RESEND_API_KEY is unconfigured or Resend throws network error", async () => {
+    const state: MockState = { users: {}, advisor_clients: [], risk_profiles: [], audit_logs: [] };
+    const db = createMockDb(state);
+
+    // Case A: RESEND_API_KEY missing
+    const envNoKey: Env = {
+      ...makeEnv(db),
+      ADMIN_EMAIL: "27050016@qq.com",
+    };
+    const res1 = await app.fetch(
+      new Request("http://localhost/api/risk-profiles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          respondentName: "NoKey Client",
+          contact: "wx_123",
+          payload: samplePayload(2),
+        }),
+      }),
+      envNoKey
+    );
+    expect(res1.status).toBe(201);
+    expect(state.risk_profiles).toHaveLength(1);
+
+    // Case B: Resend throws network error
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("ECONNRESET"));
+    const envWithKey: Env = {
+      ...makeEnv(db),
+      RESEND_API_KEY: "re_test_123456",
+      ADMIN_EMAIL: "27050016@qq.com",
+    };
+    const res2 = await app.fetch(
+      new Request("http://localhost/api/risk-profiles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          respondentName: "NetErr Client",
+          contact: "wx_456",
+          payload: samplePayload(4),
+        }),
+      }),
+      envWithKey
+    );
+    expect(res2.status).toBe(201);
+    expect(state.risk_profiles).toHaveLength(2);
   });
 });
