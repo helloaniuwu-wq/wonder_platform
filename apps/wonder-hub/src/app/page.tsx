@@ -26,18 +26,24 @@ export default function Home() {
           </Link>
         </div>
 
-        <div className="flex flex-col sm:flex-row items-center gap-6 pt-10">
+        <div className="flex flex-col sm:flex-row items-center gap-4 pt-10">
           <a
             href="/fr"
             target="_blank"
             rel="noopener noreferrer"
-            className={cn(buttonVariants({ size: "lg" }), "h-16 px-10 rounded-2xl bg-primary text-primary-foreground hover:opacity-90 text-lg font-medium shadow-sm flex items-center justify-center")}
+            className={cn(buttonVariants({ size: "lg" }), "h-14 px-8 rounded-2xl bg-primary text-primary-foreground hover:opacity-90 text-base md:text-lg font-medium shadow-sm flex items-center justify-center")}
           >
             查阅香港分红实现率数据库
           </a>
           <Link
+            href="/assessment"
+            className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-14 px-8 rounded-2xl border-primary/40 bg-primary/5 hover:bg-primary/10 text-primary text-base md:text-lg font-medium flex items-center justify-center")}
+          >
+            三维风险心理测评
+          </Link>
+          <Link
             href="/blog"
-            className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-16 px-10 rounded-2xl border-border bg-card/50 hover:bg-card text-foreground backdrop-blur-md text-lg font-medium flex items-center justify-center")}
+            className={cn(buttonVariants({ variant: "outline", size: "lg" }), "h-14 px-8 rounded-2xl border-border bg-card/50 hover:bg-card text-foreground backdrop-blur-md text-base md:text-lg font-medium flex items-center justify-center")}
           >
             阅读专业洞察
           </Link>
@@ -45,8 +51,9 @@ export default function Home() {
       </section>
 
       {/* Feature Navigation Grid */}
-      <section className="w-full max-w-6xl mx-auto px-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 pb-32">
+      <section className="w-full max-w-6xl mx-auto px-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-5 pb-32">
         {[
+          { title: "三維風險測評", desc: "22 道情景題分離測算財務底盤、風險心理與七大行為盲區。", link: "/assessment" },
           { title: "分紅實現率", desc: "香港 12 家主流險企 GL16 分紅兌現數據庫與深度導讀。", link: "/fr", isExternal: true, highlight: true },
           { title: "專業研究", desc: "前沿的宏觀經濟與資產配置文章與客戶內參。", link: "/blog" },
           { title: "FIS 財富沙盤", desc: "全球資產配置組合追蹤、有效前沿回測與蒙特卡洛推演。", link: "https://fis.wonderwisdom.online", isExternal: true },

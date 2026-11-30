@@ -5,14 +5,16 @@ import {
   LineChart, Line, Area, ComposedChart, ReferenceLine, ScatterChart, Scatter, ZAxis
 } from 'recharts';
 import {
-  AlertTriangle, Copy, Database, HelpCircle, History, Info, Plus, Search, ShieldAlert, Target, Trash2, Zap, FileText, Bookmark, FilePlus, Save, FolderOpen, X, ArrowRight, Clock
+  AlertTriangle, Copy, Database, HelpCircle, History, Info, Plus, Search, ShieldAlert, ShieldCheck, Target, Trash2, Zap, FileText, Bookmark, FilePlus, Save, FolderOpen, X, ArrowRight, Clock
 } from 'lucide-react';
 import InsurancePlanPanel from './InsurancePlanPanel';
 import ILPConfigPanel from './ILPConfigPanel';
 import ClassicPortfoliosModal from './modals/ClassicPortfoliosModal';
 import FundCatalogPickerModal from './modals/FundCatalogPickerModal';
+import RiskProfilePickerModal from './modals/RiskProfilePickerModal';
 import PortfolioXRayPanel from './PortfolioXRayPanel';
 import { CLASSIC_PORTFOLIOS, toLabTemplate } from '../data/classicPortfolios';
+import { evaluateLabAgainstConstraints, extractFisConstraints, WARNING_LABELS } from '../utils/riskConstraints';
 import ILPSummaryCard from './ILPSummaryCard';
 import ILPImpactPanel from './ILPImpactPanel';
 import NumberInputWithCommas from './NumberInput';
@@ -181,6 +183,9 @@ const StrategyLabView = ({
   ilpConfig, setIlpConfig,
   onOpenIlpEnrollmentModal,
   onXRayDataChange = null,
+  labXRayData = null,
+  activeRiskConstraint = null,
+  setActiveRiskConstraint = null,
   portfolios = [],
   onCopyPortfolioToLab = null,
   copiedPortfolioBanner = null,
@@ -210,6 +215,22 @@ const StrategyLabView = ({
   const [showDdDoc, setShowDdDoc] = React.useState(false);
   const [showSavedListModal, setShowSavedListModal] = React.useState(false);
   const [showPortfolioPicker, setShowPortfolioPicker] = React.useState(false);
+  const [showRiskPicker, setShowRiskPicker] = React.useState(false);
+
+  const activePrimaryPortfolio = !labData
+    ? null
+    : labData.custom_portfolio || labData.max_sharpe || labData.min_volatility || null;
+
+  const constraintEval = React.useMemo(
+    () =>
+      evaluateLabAgainstConstraints({
+        constraints: activeRiskConstraint,
+        portfolioMetrics: activePrimaryPortfolio,
+        diagnostics: labData?.portfolio_diagnostics || null,
+        xrayData: labXRayData,
+      }),
+    [activeRiskConstraint, activePrimaryPortfolio, labData, labXRayData]
+  );
 
   // 套用经典组合：转成实验室模板（美股版）并关闭弹窗；applyLabTemplate 会同时切到自定义权重模式
   // 结果区展示哪些组合：自定义模式 = 自定义配置一列；自动优化模式 = 优化器给出的三个组合
@@ -251,6 +272,15 @@ const StrategyLabView = ({
         existingIds={labIsins}
         onClose={() => setShowFundPicker(false)}
         onConfirm={(ids) => handleAddMultipleLabIsins && handleAddMultipleLabIsins(ids, false)}
+      />
+      <RiskProfilePickerModal
+        open={showRiskPicker}
+        currentUser={currentUser}
+        onClose={() => setShowRiskPicker(false)}
+        onSelect={(profileOrJson) => {
+          const parsed = extractFisConstraints(profileOrJson);
+          if (parsed && setActiveRiskConstraint) setActiveRiskConstraint(parsed);
+        }}
       />
       <div className="strategy-lab-scope" style={{ maxWidth: '1240px' }}>
         <header className="portfolio-hero-header">
@@ -328,6 +358,20 @@ const StrategyLabView = ({
               title="浏览并加载此前保存的策略方案"
             >
               <FolderOpen size={14} /> {lang === 'en' ? `Saved (${savedScenarios.length})` : `已存方案 (${savedScenarios.length})`}
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowRiskPicker(true)}
+              className="action-btn-secondary"
+              style={{
+                fontSize: '0.8rem',
+                padding: '6px 12px',
+                borderColor: activeRiskConstraint ? 'var(--accent-color)' : undefined,
+                color: activeRiskConstraint ? 'var(--accent-color)' : undefined,
+              }}
+              title="载入客户三维风险问卷约束，实时核对组合波动、回撤与权益红线"
+            >
+              <ShieldCheck size={14} /> {activeRiskConstraint ? `风测约束: L${activeRiskConstraint.effective_level}` : '🧭 载入风测约束'}
             </button>
             <div style={{
               fontFamily: 'var(--font-display)',
@@ -809,6 +853,88 @@ const StrategyLabView = ({
                   <li key={idx}>{msg}</li>
                 ))}
               </ul>
+            </div>
+          )}
+
+          {activeRiskConstraint && (
+            <div
+              style={{
+                marginTop: '14px',
+                padding: '14px 16px',
+                borderRadius: 'var(--card-radius)',
+                background:
+                  constraintEval.overall === 'breach'
+                    ? 'var(--danger-bg)'
+                    : constraintEval.overall === 'warn'
+                    ? 'var(--warning-bg)'
+                    : 'rgba(var(--accent-color-rgb), 0.06)',
+                border: `1px solid ${
+                  constraintEval.overall === 'breach'
+                    ? 'var(--danger)'
+                    : constraintEval.overall === 'warn'
+                    ? 'var(--warning)'
+                    : 'var(--accent-color)'
+                }`,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <ShieldCheck size={17} style={{ color: 'var(--accent-color)' }} />
+                  <strong style={{ fontSize: '0.9rem', color: 'var(--text-primary)' }}>
+                    客户风测红线对照：{activeRiskConstraint.respondent_name}（L{activeRiskConstraint.effective_level} · {activeRiskConstraint.ips_b3_tier}
+                    {activeRiskConstraint.archetype ? ` · ${activeRiskConstraint.archetype}` : ''}）
+                  </strong>
+                  <span style={{ fontSize: '0.74rem', fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
+                    波动 {activeRiskConstraint.target_vol_min_pct}–{activeRiskConstraint.target_vol_max_pct}% ｜ 回撤预算 -{activeRiskConstraint.max_drawdown_budget_pct}% (失眠线 -{activeRiskConstraint.insomnia_drawdown_pct}%) ｜ 权益上限 ≤{activeRiskConstraint.max_equity_pct}%
+                  </span>
+                </div>
+                {setActiveRiskConstraint && (
+                  <button
+                    type="button"
+                    onClick={() => setActiveRiskConstraint(null)}
+                    className="action-btn-secondary"
+                    style={{ fontSize: '0.74rem', padding: '3px 9px' }}
+                  >
+                    <X size={12} /> 清除约束
+                  </button>
+                )}
+              </div>
+
+              {constraintEval.checks.length > 0 ? (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 10 }}>
+                  {constraintEval.checks.map((chk) => {
+                    const icon = chk.status === 'pass' ? '🟢' : chk.status === 'warn' ? '🟡' : '🔴';
+                    const color = chk.status === 'pass' ? 'var(--success)' : chk.status === 'warn' ? 'var(--warning)' : 'var(--danger)';
+                    return (
+                      <div
+                        key={chk.key}
+                        style={{
+                          padding: '6px 10px',
+                          borderRadius: 6,
+                          background: 'var(--surface-card)',
+                          border: `1px solid ${color}`,
+                          fontSize: '0.78rem',
+                        }}
+                      >
+                        <span>{icon} </span>
+                        <strong>{chk.label}：</strong>
+                        <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color }}>{chk.actualText}</span>
+                        <span style={{ color: 'var(--text-muted)', marginLeft: 6 }}>(红线 {chk.limitText})</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div style={{ marginTop: 8, fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                  已载入客户约束参数，点击上方「开始回测优化」后将自动比对实测年化波动率、最大回撤与穿透权益占比。
+                </div>
+              )}
+
+              {activeRiskConstraint.warnings?.length > 0 && (
+                <div style={{ marginTop: 8, fontSize: '0.74rem', color: 'var(--text-secondary)' }}>
+                  行为预警提示：{activeRiskConstraint.warnings.map((w) => WARNING_LABELS[w] || w).join('、')}
+                </div>
+              )}
             </div>
           )}
         </div>

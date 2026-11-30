@@ -219,6 +219,15 @@ export function TopNav({ currentPath }: { currentPath?: string }) {
             >
               专业洞察
             </Link>
+            <Link
+              href="/assessment"
+              className={cn(
+                "hover:text-foreground transition-colors",
+                currentPath === "assessment" && "text-foreground font-semibold"
+              )}
+            >
+              风险测评
+            </Link>
             <a
               href="/fr"
               target="_blank"
@@ -240,8 +249,17 @@ export function TopNav({ currentPath }: { currentPath?: string }) {
           </div>
 
 
-          {/* 登录区 */}
-          <div className="flex items-center gap-3">
+          {/* 登录区（移动端附带风险测评快捷入口） */}
+          <div className="flex items-center gap-2.5">
+            <Link
+              href="/assessment"
+              className={cn(
+                "md:hidden px-3 py-1.5 rounded-full border border-border bg-card/60 text-xs font-medium text-foreground/80",
+                currentPath === "assessment" && "border-primary text-primary bg-accent"
+              )}
+            >
+              风险测评
+            </Link>
             {user ? (
               <div className="relative" ref={menuRef}>
                 <button

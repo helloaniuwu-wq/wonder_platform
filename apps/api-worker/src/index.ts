@@ -14,6 +14,7 @@ import { getDashboardStats, invoicesRouter } from "./routes/invoices";
 import { monitorRouter } from "./routes/monitor";
 import { publicRouter } from "./routes/public";
 import { quantRouter } from "./routes/quant";
+import { riskProfilesRouter } from "./routes/riskProfiles";
 import { getMarketData } from "./services/fip/dataProvider";
 import { PortfolioEngine } from "./services/fip/portfolioEngine";
 import { runDailyPortfolioMonitor } from "./services/fip/portfolioMonitor";
@@ -167,6 +168,8 @@ api.route("/", monitorRouter);
 // 官网公开接口：/api/geo、/api/insurance-inquiry、/api/xhs-generate、
 // /api/articles/:slug（客户通讯全文，鉴权后返回）
 api.route("/", publicRouter);
+// 三维风险心理问卷档案接口：/api/risk-profiles、/api/advisor/risk-profiles、/api/admin/risk-profiles/:id
+api.route("/", riskProfilesRouter);
 
 // Support both /api/* and /* paths seamlessly
 app.route("/api", api);

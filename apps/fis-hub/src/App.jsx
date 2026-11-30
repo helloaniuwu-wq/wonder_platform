@@ -24,6 +24,7 @@ import HelpManualView from './components/HelpManualView';
 import FeatureLock from './components/FeatureLock';
 import ComplianceGateModal from './components/ComplianceGateModal';
 import { buildSectorData, buildTop10Data, getDaysUntil, buildHoldingsCsv, buildDividendsCsv, downloadCsv, extractPortfolioLabSpec } from './utils/portfolioStats';
+import { extractFisConstraints } from './utils/riskConstraints';
 import { useDividends } from './hooks/useDividends';
 import { useComposition } from './hooks/useComposition';
 import { useRebalance } from './hooks/useRebalance';
@@ -148,6 +149,20 @@ function App() {
   const [taxRate, setTaxRate] = useState(0.0);
   const [dripMode, setDripMode] = useState(false);
   const [labXRayData, setLabXRayData] = useState(null);
+  const [activeRiskConstraint, setActiveRiskConstraint] = useState(null);
+  const [pendingAdvisoryRiskProfile, setPendingAdvisoryRiskProfile] = useState(null);
+
+  const handleLoadConstraintInLab = (profileOrJson) => {
+    const parsed = extractFisConstraints(profileOrJson);
+    if (!parsed) return;
+    setActiveRiskConstraint(parsed);
+    setActiveTab('lab');
+  };
+
+  const handleLoadRiskProfileInAdvisory = (profileOrJson) => {
+    setPendingAdvisoryRiskProfile(profileOrJson);
+    setActiveTab('advisory');
+  };
 
   // ── Auth State ──────────────────────────────────────────────────────────────
   const [currentUser, setCurrentUser] = useState(() => authStorage.getUser());
@@ -1171,6 +1186,8 @@ function App() {
           <AdminPanel
             currentUser={currentUser}
             onOpenFundDetail={(slug) => handleOpenFundDetailFromOrigin(slug, { tab: 'admin', label: '管理后台' })}
+            onSendConstraintToLab={handleLoadConstraintInLab}
+            onSendRiskProfileToAdvisory={handleLoadRiskProfileInAdvisory}
           />
         ) : activeTab === 'advisor' ? (
           <AdvisorClientsPanel 
@@ -1179,6 +1196,8 @@ function App() {
               setNewPf({ name: '', budget: 100000, allocations: [{isin: '', weight: ''}], date: '', base_currency: 'USD', dividend_strategy: 'CASH', is_public: false, client_id: clientId });
               setShowModal(true);
             }}
+            onSendConstraintToLab={handleLoadConstraintInLab}
+            onSendRiskProfileToAdvisory={handleLoadRiskProfileInAdvisory}
           />
         ) : activeTab === 'monitor' ? (
           <MonitorOverviewView
@@ -1192,6 +1211,9 @@ function App() {
         ) : activeTab === 'advisory' ? (
           <FeatureLock minRole="premium" currentUser={currentUser} featureName="客户配置向导" onLoginClick={() => setAuthModalOpen(true)}>
             <AdvisoryView
+              currentUser={currentUser}
+              pendingRiskProfile={pendingAdvisoryRiskProfile}
+              onConsumePendingRiskProfile={() => setPendingAdvisoryRiskProfile(null)}
               onSendToLab={handleAdvisorySendToLab}
               onCreatePortfolio={handleAdvisoryCreatePortfolio}
               onOpenPortfolio={handleAdvisoryOpenPortfolio}
@@ -1275,6 +1297,9 @@ function App() {
               ilpConfig={ilpConfig} setIlpConfig={setIlpConfig}
               onOpenIlpEnrollmentModal={() => setIlpEnrollmentModalOpen(true)}
               onXRayDataChange={setLabXRayData}
+              labXRayData={labXRayData}
+              activeRiskConstraint={activeRiskConstraint}
+              setActiveRiskConstraint={setActiveRiskConstraint}
               portfolios={portfolios}
               onCopyPortfolioToLab={handleCopyPortfolioToLab}
               copiedPortfolioBanner={copiedPortfolioBanner}

@@ -5,6 +5,12 @@ import { TopNav } from "./TopNav";
 
 export function TopNavWrapper() {
   const pathname = usePathname();
-  const current = pathname.startsWith("/blog") ? "blog" : undefined;
+  const current = pathname.startsWith("/blog")
+    ? "blog"
+    : pathname.startsWith("/assessment")
+    ? "assessment"
+    : pathname.startsWith("/xhs-creator")
+    ? "xhs-creator"
+    : undefined;
   return <TopNav currentPath={current} />;
 }

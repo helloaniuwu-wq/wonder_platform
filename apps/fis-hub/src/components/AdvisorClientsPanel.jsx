@@ -1,10 +1,11 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { 
   Users, UserCheck, Briefcase, ShieldCheck, ChevronDown, ChevronUp, 
-  Plus, Search, RefreshCw, Clock, Mail, SlidersHorizontal, Sparkles 
+  Plus, Search, RefreshCw, Clock, Mail, SlidersHorizontal, Sparkles, FlaskConical 
 } from 'lucide-react';
 import { authHeaders } from '../utils/auth';
 import ILPSettingsModal from './ILPSettingsModal';
+import RiskProfilesPanel from './RiskProfilesPanel';
 
 const API = '/api';
 
@@ -18,7 +19,13 @@ const formatDate = (dateStr) => {
   return d.toLocaleDateString('zh-CN');
 };
 
-export default function AdvisorClientsPanel({ currentUser, onAssignPortfolio }) {
+export default function AdvisorClientsPanel({
+  currentUser,
+  onAssignPortfolio,
+  onSendConstraintToLab = null,
+  onSendRiskProfileToAdvisory = null,
+}) {
+  const [panelTab, setPanelTab] = useState('clients'); // 'clients' | 'risk_profiles'
   const [clients, setClients] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -144,8 +151,16 @@ export default function AdvisorClientsPanel({ currentUser, onAssignPortfolio }) 
           </p>
         </div>
 
-        {/* 顶部指标胶囊 */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        {/* 顶部指标胶囊 + 视图切换 */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <div className="lab-segmented">
+            <button type="button" aria-pressed={panelTab === 'clients'} onClick={() => setPanelTab('clients')}>
+              👥 我的客户
+            </button>
+            <button type="button" aria-pressed={panelTab === 'risk_profiles'} onClick={() => setPanelTab('risk_profiles')}>
+              🧭 风险问卷档案
+            </button>
+          </div>
           <div style={{
             padding: '8px 16px',
             borderRadius: 'var(--card-radius, 6px)',
@@ -195,6 +210,15 @@ export default function AdvisorClientsPanel({ currentUser, onAssignPortfolio }) 
         </div>
       </div>
 
+      {panelTab === 'risk_profiles' ? (
+        <RiskProfilesPanel
+          currentUser={currentUser}
+          clients={clients}
+          onSendToLab={onSendConstraintToLab}
+          onSendToAdvisory={onSendRiskProfileToAdvisory}
+        />
+      ) : (
+        <>
       {/* ── 搜索栏 ── */}
       <div style={{
         display: 'flex',
@@ -374,6 +398,19 @@ export default function AdvisorClientsPanel({ currentUser, onAssignPortfolio }) 
                             顾问: {client.advisor_name}
                           </span>
                         )}
+                        {client.latest_risk_profile && (
+                          <span style={{
+                            fontSize: 11,
+                            padding: '2px 8px',
+                            borderRadius: 4,
+                            fontFamily: 'var(--font-mono)',
+                            background: 'rgba(var(--accent-color-rgb, 30, 77, 59), 0.1)',
+                            color: 'var(--accent-color)',
+                            border: '1px solid rgba(var(--accent-color-rgb, 30, 77, 59), 0.35)'
+                          }}>
+                            风测 L{client.latest_risk_profile.effective_level} · {client.latest_risk_profile.archetype || '已归档'}
+                          </span>
+                        )}
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-muted)' }}>
                         <Mail size={12} />
@@ -423,6 +460,41 @@ export default function AdvisorClientsPanel({ currentUser, onAssignPortfolio }) 
 
                   {/* 右侧：动作按钮 */}
                   <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                    {client.latest_risk_profile && onSendConstraintToLab && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const res = await fetch(
+                              `${API}/advisor/risk-profiles?client_id=${encodeURIComponent(client.id)}`,
+                              { headers: authHeaders() }
+                            );
+                            const data = await res.json().catch(() => ({}));
+                            const latest = Array.isArray(data.profiles) ? data.profiles[0] : null;
+                            onSendConstraintToLab(latest || client.latest_risk_profile);
+                          } catch {
+                            onSendConstraintToLab(client.latest_risk_profile);
+                          }
+                        }}
+                        style={{
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: 5,
+                          padding: '7px 12px',
+                          borderRadius: 'var(--card-radius, 6px)',
+                          fontSize: 12,
+                          fontWeight: 600,
+                          background: 'rgba(var(--accent-color-rgb, 30, 77, 59), 0.1)',
+                          border: '1px solid var(--accent-color)',
+                          color: 'var(--accent-color)',
+                          cursor: 'pointer',
+                        }}
+                        title="带着该客户最新风测约束进入策略实验室"
+                      >
+                        <FlaskConical size={13} />
+                        <span>约束进实验室</span>
+                      </button>
+                    )}
                     {/* 创建组合按钮 */}
                     {onAssignPortfolio && (
                       <button
@@ -625,6 +697,8 @@ export default function AdvisorClientsPanel({ currentUser, onAssignPortfolio }) 
             );
           })}
         </div>
+      )}
+        </>
       )}
 
       {/* ── ILP 配置模态窗 ── */}

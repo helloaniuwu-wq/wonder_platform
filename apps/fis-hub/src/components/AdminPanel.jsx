@@ -5,6 +5,7 @@ import {
   BookOpen, Copy, ExternalLink, Sparkles, Edit, Send, MailCheck, AlertCircle, X, Download
 } from 'lucide-react';
 import { authHeaders } from '../utils/auth';
+import RiskProfilesPanel from './RiskProfilesPanel';
 import {
   buildSingleFundSopPrompt,
   buildBatchFundSopPrompt,
@@ -29,8 +30,13 @@ const QUEUE_STATUS_META = {
   dismissed:   { label: '暂不分析', color: 'var(--text-muted)', bg: 'var(--surface-subtle)' },
 };
 
-export default function AdminPanel({ currentUser, onOpenFundDetail }) {
-  const [adminTab, setAdminTab] = useState('users'); // 'users' | 'fund_queue'
+export default function AdminPanel({
+  currentUser,
+  onOpenFundDetail,
+  onSendConstraintToLab = null,
+  onSendRiskProfileToAdvisory = null,
+}) {
+  const [adminTab, setAdminTab] = useState('users'); // 'users' | 'fund_queue' | 'risk_profiles'
   const [users, setUsers] = useState([]);
   const [stats, setStats] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -406,6 +412,9 @@ export default function AdminPanel({ currentUser, onOpenFundDetail }) {
             <button type="button" aria-pressed={adminTab === 'fund_queue'} onClick={() => setAdminTab('fund_queue')}>
               🔍 基金观察分析队列 {queueSummary ? `(${queueSummary.queued_count + queueSummary.watching_count + queueSummary.in_progress_count})` : ''}
             </button>
+            <button type="button" aria-pressed={adminTab === 'risk_profiles'} onClick={() => setAdminTab('risk_profiles')}>
+              🧭 风险问卷档案
+            </button>
           </div>
           <button
             onClick={() => {
@@ -439,7 +448,14 @@ export default function AdminPanel({ currentUser, onOpenFundDetail }) {
         </div>
       </div>
 
-      {adminTab === 'fund_queue' ? (
+      {adminTab === 'risk_profiles' ? (
+        <RiskProfilesPanel
+          currentUser={currentUser}
+          clients={users.filter((u) => u.role === 'free' || u.role === 'premium')}
+          onSendToLab={onSendConstraintToLab}
+          onSendToAdvisory={onSendRiskProfileToAdvisory}
+        />
+      ) : adminTab === 'fund_queue' ? (
         <div>
           {queueSummary && (
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 12, marginBottom: 20 }}>

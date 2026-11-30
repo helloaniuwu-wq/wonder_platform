@@ -1,8 +1,69 @@
 import { Hono } from "hono";
 import { Env, Variables } from "../types";
 import { HttpError, requireUser } from "../utils/auth";
+import { ensureRiskProfilesSchema } from "./riskProfiles";
 
 export const advisorRouter = new Hono<{ Bindings: Env; Variables: Variables }>();
+
+interface LatestRiskProfileSummary {
+  id: string;
+  effective_level: number;
+  capacity_level: number;
+  tolerance_level: number;
+  required_level: number;
+  archetype: string;
+  ips_type: string;
+  warnings_count: number;
+  created_at: string;
+}
+
+async function fetchLatestRiskProfilesMap(
+  db: D1Database,
+  clientIds: string[]
+): Promise<Map<string, LatestRiskProfileSummary>> {
+  const map = new Map<string, LatestRiskProfileSummary>();
+  if (clientIds.length === 0) return map;
+  try {
+    await ensureRiskProfilesSchema(db);
+    const placeholders = clientIds.map(() => "?").join(",");
+    const { results } = await db
+      .prepare(
+        `SELECT id, client_user_id, effective_level, capacity_level, tolerance_level,
+                required_level, archetype, ips_type, warnings_json, created_at
+         FROM risk_profiles
+         WHERE client_user_id IN (${placeholders})
+         ORDER BY created_at DESC, id DESC`
+      )
+      .bind(...clientIds)
+      .all<Record<string, any>>();
+
+    for (const row of results || []) {
+      const cid = String(row.client_user_id || "");
+      if (!cid || map.has(cid)) continue;
+      let warningsCount = 0;
+      try {
+        const parsed = JSON.parse(String(row.warnings_json || "[]"));
+        if (Array.isArray(parsed)) warningsCount = parsed.length;
+      } catch {
+        warningsCount = 0;
+      }
+      map.set(cid, {
+        id: String(row.id),
+        effective_level: Number(row.effective_level || 1),
+        capacity_level: Number(row.capacity_level || 1),
+        tolerance_level: Number(row.tolerance_level || 1),
+        required_level: Number(row.required_level || 1),
+        archetype: String(row.archetype || ""),
+        ips_type: String(row.ips_type || ""),
+        warnings_count: warningsCount,
+        created_at: String(row.created_at || ""),
+      });
+    }
+  } catch (err) {
+    console.warn("[advisor] failed to load latest risk profiles:", err);
+  }
+  return map;
+}
 
 /** 验证当前用户是否为顾问或管理员 */
 async function requireAdvisorOrAdmin(c: any) {
@@ -41,12 +102,19 @@ advisorRouter.get("/clients", async (c) => {
       ORDER BY u.created_at DESC`
     ).all();
 
+    const rows = results || [];
+    const riskMap = await fetchLatestRiskProfilesMap(
+      c.env.DB,
+      rows.map((r: any) => String(r.id))
+    );
+
     return c.json(
-      (results || []).map((row: any) => ({
+      rows.map((row: any) => ({
         ...row,
         is_active: Boolean(row.is_active),
         portfolio_count: Number(row.portfolio_count || 0),
         insurance_count: Number(row.insurance_count || 0),
+        latest_risk_profile: riskMap.get(String(row.id)) || null,
       }))
     );
   }
@@ -74,12 +142,19 @@ advisorRouter.get("/clients", async (c) => {
     .bind(user.id)
     .all();
 
+  const rows = results || [];
+  const riskMap = await fetchLatestRiskProfilesMap(
+    c.env.DB,
+    rows.map((r: any) => String(r.id))
+  );
+
   return c.json(
-    (results || []).map((row: any) => ({
+    rows.map((row: any) => ({
       ...row,
       is_active: Boolean(row.is_active),
       portfolio_count: Number(row.portfolio_count || 0),
       insurance_count: Number(row.insurance_count || 0),
+      latest_risk_profile: riskMap.get(String(row.id)) || null,
     }))
   );
 });

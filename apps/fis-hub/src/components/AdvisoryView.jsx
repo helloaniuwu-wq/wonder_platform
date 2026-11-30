@@ -1,5 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import MarkdownReport from './MarkdownReport';
+import RiskProfilePickerModal from './modals/RiskProfilePickerModal';
+import { mapRiskProfileToAdvisoryForm } from '../utils/riskConstraints';
 import {
   Compass,
   Sliders,
@@ -128,6 +130,9 @@ function fmtCurrency(val, currency = 'USD') {
 }
 
 const AdvisoryView = ({
+  currentUser = null,
+  pendingRiskProfile = null,
+  onConsumePendingRiskProfile = null,
   onSendToLab,
   onCreatePortfolio,
   onOpenPortfolio,
@@ -183,6 +188,31 @@ const AdvisoryView = ({
   const [savedDrawerOpen, setSavedDrawerOpen] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [activeSavedId, setActiveSavedId] = useState(null);
+  const [riskPickerOpen, setRiskPickerOpen] = useState(false);
+  const [syncedRiskSummary, setSyncedRiskSummary] = useState(null);
+
+  const applyImportedRiskProfile = React.useCallback((profileOrJson) => {
+    const mapped = mapRiskProfileToAdvisoryForm(profileOrJson);
+    if (!mapped) return;
+    if (mapped.clientName) setClientName(mapped.clientName);
+    setManualRiskTier(mapped.manualRiskTier);
+    setHorizonYears(mapped.horizonYears);
+    setPrimaryGoal(mapped.primaryGoal);
+    setExtraNotes((prev) => {
+      const cleaned = String(prev || '').trim();
+      return cleaned ? `${mapped.extraNotes}\n\n${cleaned}` : mapped.extraNotes;
+    });
+    setSyncedRiskSummary(mapped.constraints);
+    setStep(1);
+  }, []);
+
+  useEffect(() => {
+    if (!pendingRiskProfile) return;
+    Promise.resolve().then(() => {
+      applyImportedRiskProfile(pendingRiskProfile);
+      if (onConsumePendingRiskProfile) onConsumePendingRiskProfile();
+    });
+  }, [pendingRiskProfile, applyImportedRiskProfile, onConsumePendingRiskProfile]);
 
   const computedScore = useMemo(() => {
     const vals = Object.values(answers);
@@ -631,6 +661,12 @@ const AdvisoryView = ({
 
   return (
     <div style={{ maxWidth: '1280px' }}>
+      <RiskProfilePickerModal
+        open={riskPickerOpen}
+        currentUser={currentUser}
+        onClose={() => setRiskPickerOpen(false)}
+        onSelect={applyImportedRiskProfile}
+      />
       {/* Hero Header */}
       <header className="portfolio-hero-header" style={{ marginBottom: '20px' }}>
         <div className="portfolio-hero-title-group">
@@ -649,6 +685,14 @@ const AdvisoryView = ({
 
         {/* Stepper Pill & Saved Scenarios Button */}
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={() => setRiskPickerOpen(true)}
+            className="action-btn-secondary"
+            style={{ fontSize: '0.8rem', padding: '6px 12px', borderColor: 'var(--accent-color)', color: 'var(--accent-color)' }}
+          >
+            <ShieldCheck size={14} /> {isEn ? 'Import 3D Risk Profile' : '🧭 载入三维风险档案'}
+          </button>
           <button
             type="button"
             onClick={() => setSavedDrawerOpen(true)}
@@ -711,6 +755,38 @@ const AdvisoryView = ({
       {/* ── STEP 1: CLIENT PROFILE & NEEDS INTAKE ─────────────────────────────── */}
       {step === 1 && (
         <form onSubmit={handleSubmit}>
+          {syncedRiskSummary && (
+            <div
+              className="glass-card"
+              style={{
+                marginBottom: '16px',
+                padding: '12px 16px',
+                borderLeft: '3px solid var(--accent-color)',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 12,
+                flexWrap: 'wrap',
+                fontSize: '0.84rem',
+              }}
+            >
+              <div>
+                <strong>✅ 已同步三维风险问卷档案 {syncedRiskSummary.id || ''}：</strong>
+                <span>
+                  {syncedRiskSummary.respondent_name} ｜ 有效预算 L{syncedRiskSummary.effective_level}（
+                  {syncedRiskSummary.ips_b3_tier}）｜能力 L{syncedRiskSummary.capacity_level} × 心理 L
+                  {syncedRiskSummary.tolerance_level} ｜ 权益硬顶 ≤{syncedRiskSummary.max_equity_pct}%
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSyncedRiskSummary(null)}
+                style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
+              >
+                <X size={15} />
+              </button>
+            </div>
+          )}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))', gap: '20px' }}>
             {/* Left Card: Demographics, Capital & Objectives */}
             <section className="glass-card" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
