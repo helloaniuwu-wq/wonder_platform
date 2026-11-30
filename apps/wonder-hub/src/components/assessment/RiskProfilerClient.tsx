@@ -288,6 +288,7 @@ export default function RiskProfilerClient() {
   const [toast, setToast] = useState("");
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stepTabsRef = useRef<HTMLDivElement | null>(null);
+  const pendingScrollQuestionRef = useRef<string | null>(null);
 
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [loggedInUser, setLoggedInUser] = useState<{ name: string; email: string } | null>(null);
@@ -384,6 +385,37 @@ export default function RiskProfilerClient() {
     }
   }, [state, hydrated]);
 
+  // 阶段切换后：水平居中激活胶囊；移动端自动滚至该阶段首个题目
+  useEffect(() => {
+    if (state.showReport) return;
+
+    const tabsEl = stepTabsRef.current;
+    if (tabsEl) {
+      const activePill = tabsEl.querySelector<HTMLElement>(".rp-step-pill.active");
+      if (activePill) {
+        const targetLeft = Math.max(
+          0,
+          activePill.offsetLeft - tabsEl.clientWidth / 2 + activePill.offsetWidth / 2
+        );
+        tabsEl.scrollTo({ left: targetLeft, behavior: "smooth" });
+      }
+    }
+
+    const targetQId = pendingScrollQuestionRef.current;
+    if (!targetQId) return;
+    pendingScrollQuestionRef.current = null;
+
+    const rafId = window.requestAnimationFrame(() => {
+      const el = document.getElementById(`card_${targetQId}`);
+      if (!el) return;
+      const navHeight = document.querySelector("nav")?.getBoundingClientRect().height || 64;
+      const targetTop = Math.max(0, el.getBoundingClientRect().top + window.scrollY - navHeight - 12);
+      window.scrollTo({ top: targetTop, behavior: "smooth" });
+    });
+
+    return () => window.cancelAnimationFrame(rafId);
+  }, [state.currentStep, state.showReport, state.allMode]);
+
   const totalCount = QUESTIONS.length;
   const doneCount = useMemo(() => countAnswered(state.answers), [state.answers]);
   const pct = Math.round((doneCount / totalCount) * 100);
@@ -403,7 +435,9 @@ export default function RiskProfilerClient() {
     setMissingHighlightId(qId);
     setTimeout(() => {
       const el = document.getElementById(`card_${qId}`);
-      if (el) el.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (!el) return;
+      const isMobile = typeof window !== "undefined" && window.innerWidth <= 767;
+      el.scrollIntoView({ behavior: "smooth", block: isMobile ? "start" : "center" });
     }, 60);
   };
 
@@ -439,8 +473,15 @@ export default function RiskProfilerClient() {
   };
 
   const goToStep = (stepId: number) => {
-    setState((prev) => ({ ...prev, currentStep: stepId, showReport: false }));
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    const isMobile = typeof window !== "undefined" && window.innerWidth <= 767;
+    const firstQ = QUESTIONS.find((q) => q.section === stepId);
+    if (isMobile && firstQ) {
+      pendingScrollQuestionRef.current = firstQ.id;
+    } else {
+      pendingScrollQuestionRef.current = null;
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+    setState((prev) => ({ ...prev, allMode: false, currentStep: stepId, showReport: false }));
   };
 
   const handleNextStep = () => {
