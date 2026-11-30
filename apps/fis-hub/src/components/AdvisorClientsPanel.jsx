@@ -1,11 +1,12 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { 
   Users, UserCheck, Briefcase, ShieldCheck, ChevronDown, ChevronUp, 
-  Plus, Search, RefreshCw, Clock, Mail, SlidersHorizontal, Sparkles, FlaskConical 
+  Plus, Search, RefreshCw, Clock, Mail, SlidersHorizontal, Sparkles, FlaskConical, FileText 
 } from 'lucide-react';
 import { authHeaders } from '../utils/auth';
 import ILPSettingsModal from './ILPSettingsModal';
 import RiskProfilesPanel from './RiskProfilesPanel';
+import RiskProfileReportModal from './modals/RiskProfileReportModal';
 
 const API = '/api';
 
@@ -33,6 +34,7 @@ export default function AdvisorClientsPanel({
   const [expandedId, setExpandedId] = useState(null);
   const [clientPortfolios, setClientPortfolios] = useState({});
   const [portfolioLoading, setPortfolioLoading] = useState({});
+  const [viewingRiskProfile, setViewingRiskProfile] = useState(null);
   
   // ILP 弹窗状态
   const [ilpModal, setIlpModal] = useState({ 
@@ -399,17 +401,39 @@ export default function AdvisorClientsPanel({
                           </span>
                         )}
                         {client.latest_risk_profile && (
-                          <span style={{
-                            fontSize: 11,
-                            padding: '2px 8px',
-                            borderRadius: 4,
-                            fontFamily: 'var(--font-mono)',
-                            background: 'rgba(var(--accent-color-rgb, 30, 77, 59), 0.1)',
-                            color: 'var(--accent-color)',
-                            border: '1px solid rgba(var(--accent-color-rgb, 30, 77, 59), 0.35)'
-                          }}>
-                            风测 L{client.latest_risk_profile.effective_level} · {client.latest_risk_profile.archetype || '已归档'}
-                          </span>
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const res = await fetch(
+                                  `${API}/advisor/risk-profiles?client_id=${encodeURIComponent(client.id)}`,
+                                  { headers: authHeaders() }
+                                );
+                                const data = await res.json().catch(() => ({}));
+                                const latest = Array.isArray(data.profiles) ? data.profiles[0] : null;
+                                setViewingRiskProfile(latest || client.latest_risk_profile);
+                              } catch {
+                                setViewingRiskProfile(client.latest_risk_profile);
+                              }
+                            }}
+                            style={{
+                              fontSize: 11,
+                              padding: '2px 8px',
+                              borderRadius: 4,
+                              fontFamily: 'var(--font-mono)',
+                              background: 'rgba(var(--accent-color-rgb, 30, 77, 59), 0.1)',
+                              color: 'var(--accent-color)',
+                              border: '1px solid rgba(var(--accent-color-rgb, 30, 77, 59), 0.35)',
+                              cursor: 'pointer',
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: 4,
+                            }}
+                            title="点击查看客户完整风测报告与 22 题答卷"
+                          >
+                            <FileText size={11} />
+                            风测 L{client.latest_risk_profile.effective_level} · {client.latest_risk_profile.archetype || '查看报告'}
+                          </button>
                         )}
                       </div>
                       <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-muted)' }}>
@@ -713,6 +737,15 @@ export default function AdvisorClientsPanel({
         targetUserName={ilpModal.userName}
         targetUserEmail={ilpModal.userEmail}
         isAdvisorMode={true}
+      />
+
+      {/* ── 客户完整风测报告与 22 题答卷弹窗 ── */}
+      <RiskProfileReportModal
+        open={Boolean(viewingRiskProfile)}
+        profile={viewingRiskProfile}
+        onClose={() => setViewingRiskProfile(null)}
+        onSendToLab={onSendConstraintToLab}
+        onSendToAdvisory={onSendRiskProfileToAdvisory}
       />
     </div>
   );

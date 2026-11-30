@@ -12,6 +12,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Link2,
+  FileText,
 } from 'lucide-react';
 import { authHeaders } from '../utils/auth';
 import {
@@ -20,6 +21,7 @@ import {
   extractFisConstraints,
   WARNING_LABELS,
 } from '../utils/riskConstraints';
+import RiskProfileReportModal from './modals/RiskProfileReportModal';
 
 const API = '/api';
 
@@ -46,6 +48,7 @@ export default function RiskProfilesPanel({
   const [unlinkedOnly, setUnlinkedOnly] = useState(false);
   const [expandedId, setExpandedId] = useState(null);
   const [busyId, setBusyId] = useState(null);
+  const [reportProfile, setReportProfile] = useState(null);
 
   const isAdmin = currentUser?.role === 'admin';
 
@@ -397,7 +400,18 @@ export default function RiskProfilesPanel({
                       >
                         {p.id}
                       </span>
-                      <strong style={{ fontSize: 15, color: 'var(--text-primary)' }}>
+                      <strong
+                        onClick={() => setReportProfile(p)}
+                        style={{
+                          fontSize: 15,
+                          color: 'var(--text-primary)',
+                          cursor: 'pointer',
+                          textDecoration: 'underline',
+                          textDecorationColor: 'var(--border-subtle)',
+                          textUnderlineOffset: 3,
+                        }}
+                        title="点击查看完整评测报告与 22 题答卷"
+                      >
                         {p.respondent_name}
                       </strong>
                       <span
@@ -492,6 +506,23 @@ export default function RiskProfilesPanel({
                         ))}
                       </select>
                     </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setReportProfile(p)}
+                      className="action-btn-secondary"
+                      style={{
+                        fontSize: 12,
+                        padding: '5px 10px',
+                        fontWeight: 600,
+                        color: '#2563A8',
+                        borderColor: '#2563A8',
+                        background: 'rgba(37, 99, 168, 0.08)',
+                      }}
+                      title="一键还原客户完整可视化诊断报告与 22 题逐题答卷"
+                    >
+                      <FileText size={13} /> 完整报告与答卷
+                    </button>
 
                     {onSendToLab && (
                       <button
@@ -627,6 +658,14 @@ export default function RiskProfilesPanel({
           })}
         </div>
       )}
+
+      <RiskProfileReportModal
+        open={Boolean(reportProfile)}
+        profile={reportProfile}
+        onClose={() => setReportProfile(null)}
+        onSendToLab={onSendToLab}
+        onSendToAdvisory={onSendToAdvisory}
+      />
     </div>
   );
 }

@@ -7,6 +7,10 @@ import {
   extractFisConstraints,
   mapRiskProfileToAdvisoryForm,
 } from './riskConstraints';
+import {
+  formatQuestionAnswerSheet,
+  reconstructProfileEvaluation,
+} from './riskProfilerEngine';
 
 const sampleRow = {
   id: 'RP-20261130-ABC123',
@@ -102,5 +106,59 @@ describe('riskConstraints utilities', () => {
     const csv = buildRiskProfilesCsv([sampleRow]);
     expect(csv.startsWith('\uFEFF')).toBe(true);
     expect(csv).toContain('RP-20261130-ABC123');
+  });
+
+  it('reconstructs full 3D evaluation and 22-question answer sheet from profile answers', () => {
+    const fullRow = {
+      ...sampleRow,
+      payload: {
+        ...sampleRow.payload,
+        answers: {
+          Q1: 'D',
+          Q2: 'C',
+          Q3: 'B',
+          Q4: 'B',
+          Q5: 'A',
+          Q6: 'A',
+          Q7: 'C',
+          Q8: 'D',
+          Q9: 'D',
+          Q10: 'D',
+          Q11: 'D',
+          Q12: 'B',
+          Q13: 'B',
+          Q14: 'C',
+          Q15: 'B',
+          Q16: 'C',
+          Q17: 'C',
+          Q18: 'C',
+          Q19: 'A',
+          Q20: 'C',
+          Q21A: ['A', 'B', 'D'],
+          Q21B: ['A', 'B', 'E'],
+          Q22: 'C',
+        },
+      },
+    };
+
+    const { evaluation, answeredCount, hasFullAnswers } = reconstructProfileEvaluation(fullRow);
+    expect(hasFullAnswers).toBe(true);
+    expect(answeredCount).toBe(22);
+    expect(evaluation.effectiveLevel).toBeGreaterThanOrEqual(1);
+    expect(evaluation.warnings.some((w) => w.code === 'TRIANGLE_GREED')).toBe(true);
+
+    const sections = formatQuestionAnswerSheet(fullRow.payload.answers);
+    expect(sections).toHaveLength(4);
+    const q1 = sections[0].questions.find((q) => q.id === 'Q1');
+    expect(q1.chosenKey).toBe('D');
+    expect(q1.selectedOption.main).toContain('5–10 年内');
+    const q21 = sections[3].questions.find((q) => q.id === 'Q21');
+    expect(q21.groups[0].chosenKeys).toEqual(['A', 'B', 'D']);
+    expect(q21.groups[1].chosenKeys).toEqual(['A', 'B', 'E']);
+
+    // Fallback when answers are absent
+    const fallback = reconstructProfileEvaluation(sampleRow);
+    expect(fallback.hasFullAnswers).toBe(false);
+    expect(fallback.evaluation.effectiveLevel).toBe(2);
   });
 });
