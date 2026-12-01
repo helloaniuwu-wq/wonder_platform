@@ -1500,7 +1500,7 @@ const WealthReportContent = ({
                     <CartesianGrid strokeDasharray="3 3" stroke="#E7E4DC" />
                     <XAxis dataKey="name" tick={{ fill: '#57534E', fontSize: 10 }} interval={Math.max(0, Math.floor(cfChartData.length / 10))} />
                     <YAxis tickFormatter={(v) => `${sym}${(v / 1000).toFixed(0)}k`} tick={{ fill: '#57534E', fontSize: 10 }} width={62} />
-                    <RechartsTooltip formatter={(val, name) => [`${sym}${numFmt(Math.abs(val))}`, name]} />
+                    <RechartsTooltip wrapperClassName="no-print" isAnimationActive={false} formatter={(val, name) => [`${sym}${numFmt(Math.abs(val))}`, name]} />
                     <Legend wrapperStyle={{ fontSize: '11px' }} />
                     <Bar dataKey="组合提取" fill="#28547A" name="计划提领额" />
                     {isCombined && <Bar dataKey="保单提取" fill="#1E4D3B" name="保单协同给付" />}
@@ -1580,7 +1580,7 @@ const WealthReportContent = ({
                   <CartesianGrid strokeDasharray="3 3" stroke="#E7E4DC" />
                   <XAxis dataKey="year" tick={{ fill: '#57534E', fontSize: 10 }} interval={Math.max(0, Math.floor((mcResult.chart?.length || 1) / 7))} />
                   <YAxis tickFormatter={(v) => `${sym}${(v / 1000).toFixed(0)}k`} tick={{ fill: '#57534E', fontSize: 10 }} width={64} />
-                  <RechartsTooltip formatter={(v, n) => [`${sym}${numFmt(v)}`, n]} />
+                  <RechartsTooltip wrapperClassName="no-print" isAnimationActive={false} formatter={(v, n) => [`${sym}${numFmt(v)}`, n]} />
                   <Legend wrapperStyle={{ fontSize: '11px' }} />
                   <Area type="monotone" dataKey="P90顺风" stroke="#9A6F38" fill="rgba(154,111,56,0.08)" strokeWidth={1.5} />
                   <Area type="monotone" dataKey="P50基准" stroke="#1E4D3B" fill="rgba(30,77,59,0.14)" strokeWidth={2.5} />

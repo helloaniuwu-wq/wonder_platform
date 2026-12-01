@@ -1937,8 +1937,16 @@ input:checked + .slider:before {
     width: 100% !important;
   }
 
-  #printable-report, #printable-report * {
+  #printable-report {
     visibility: visible;
+  }
+
+  .recharts-tooltip-wrapper,
+  .recharts-default-tooltip,
+  .recharts-tooltip-cursor,
+  .recharts-active-dot {
+    display: none !important;
+    visibility: hidden !important;
   }
 
   #printable-report {
