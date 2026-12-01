@@ -610,6 +610,7 @@ ${candBlock || "沿用現有持倉調整權重"}
         modelPreference: "deepseek-pro",
         maxTokens: 4096,
         temperature: 0.25,
+        useUpstreamStream: true,
       });
       aiProvider = llmRes.provider;
       modelUsed = llmRes.modelUsed;

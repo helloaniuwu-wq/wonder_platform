@@ -828,6 +828,79 @@ describe("Client IPS Report Generator & Narrative Co-Author", () => {
     expect(docxBytes[0]).toBe(0x50);
     expect(docxBytes[1]).toBe(0x4b);
   });
+
+  it("integrates 3D risk_profile into normalizeReportContext, narrative fallback, and docx generation", async () => {
+    const payloadWithRiskProfile = {
+      ...sampleNestedPayload,
+      client_info: {
+        ...((sampleNestedPayload as any).client_info || {}),
+        risk_profile: {
+          id: "RP-TEST-01",
+          respondent_name: "陈先生",
+          effective_level: 2,
+          effective_label: "L2 稳健现金流型",
+          ips_b3_tier: "低档",
+          capacity_level: 3,
+          capacity_score: 52,
+          tolerance_level: 2,
+          tolerance_score: 41,
+          required_level: 4,
+          archetype: "踏空焦虑型",
+          max_equity_pct: 35,
+          horizon_equity_cap_pct: 60,
+          target_vol_min_pct: 4,
+          target_vol_max_pct: 6,
+          max_drawdown_budget_pct: 10,
+          insomnia_drawdown_pct: 20,
+          underwater_tolerance_months: 6,
+          warning_labels: ["预期错配预警"],
+          rebalance_pact_label: "72 小时冷静刹车契约",
+          compliance_eval: {
+            passed: false,
+            checks: [
+              {
+                key: "equity",
+                label: "权益资产上限",
+                actualText: "42.0%",
+                limitText: "<= 35%",
+                status: "fail",
+              },
+              {
+                key: "drawdown",
+                label: "历史最大回撤",
+                actualText: "-14.5%",
+                limitText: "<= -10%",
+                status: "warn",
+              },
+            ],
+          },
+        },
+      },
+    };
+
+    const ctx = normalizeReportContext(payloadWithRiskProfile);
+    expect(ctx.riskProfile).not.toBeNull();
+    expect(ctx.riskProfile?.id).toBe("RP-TEST-01");
+    expect(ctx.riskProfile?.effectiveLevel).toBe(2);
+    expect(ctx.riskProfile?.rebalancePactLabel).toContain("72 小时冷静刹车契约");
+    expect(ctx.riskProfile?.complianceChecks).toHaveLength(2);
+    expect(ctx.riskProfile?.complianceChecks[0].status).toBe("fail");
+
+    const emptyEnv = { DEEPSEEK_API_KEY: "", OPENROUTER_API_KEY: "" } as any;
+    const narrative = await generateClientReportNarrative(payloadWithRiskProfile, emptyEnv);
+    expect(narrative.executive_summary).toContain("L2");
+    expect(narrative.risk_and_stress_commentary).toContain("72 小时冷静刹车契约");
+    expect(narrative.risk_and_stress_commentary).toContain("20%");
+
+    const docxBytes = await generateWealthReportDocx(
+      { ...payloadWithRiskProfile, ai_narrative: narrative },
+      emptyEnv
+    );
+    expect(docxBytes).toBeInstanceOf(Uint8Array);
+    expect(docxBytes.byteLength).toBeGreaterThan(1000);
+    expect(docxBytes[0]).toBe(0x50);
+    expect(docxBytes[1]).toBe(0x4b);
+  });
 });
 
 describe("callLlmChat deep-analysis model routing", () => {
@@ -959,15 +1032,18 @@ describe("callLlmChat deep-analysis model routing", () => {
         OPENROUTER_BASE_URL: "https://openrouter.ai/api/v1",
       };
 
+      const r0 = await callLlmChat(env, "p0", { modelPreference: "gemini-pro" });
       const r1 = await callLlmChat(env, "p1", { modelPreference: "gemini-deep" });
       const r2 = await callLlmChat(env, "p2", { modelPreference: "qwen-deep" });
       const r3 = await callLlmChat(env, "p3", { modelPreference: "claude-sonnet" });
 
       expect(requestedModels).toEqual([
+        "google/gemini-4-carbon",
         "google/gemini-3.8-flash",
         "qwen/qwen3.7-plus",
         "anthropic/claude-sonnet-5.5",
       ]);
+      expect(r0.modelUsed).toBe("google/gemini-4-carbon");
       expect(r1.provider).toBe("openrouter");
       expect(r2.modelUsed).toBe("qwen/qwen3.7-plus");
       expect(r3.modelUsed).toBe("anthropic/claude-sonnet-5.5");
@@ -1015,6 +1091,45 @@ describe("callLlmChat deep-analysis model routing", () => {
       expect(resAllFailed.provider).toBe("fallback_rule");
       expect(resAllFailed.fallbackReason).toContain("HTTP 500");
       expect(attempts.some((a) => a.startsWith("https://api.deepseek.com/chat/completions#deepseek-v4-pro"))).toBe(true);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("handles OpenRouter HTTP 200 error payloads and attaches routeWarning on cross-provider fallback", async () => {
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = typeof input === "string" ? input : (input as Request).url;
+      const body = init?.body ? JSON.parse(String(init.body)) : {};
+      if (url.includes("openrouter.ai")) {
+        return new Response(
+          JSON.stringify({ error: { message: "Insufficient credits", code: 402 } }),
+          { status: 200, headers: { "Content-Type": "application/json" } }
+        );
+      }
+      return new Response(
+        JSON.stringify({ choices: [{ message: { content: `DeepSeek backup (${body.model})` } }] }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    });
+
+    try {
+      const env: any = {
+        DEEPSEEK_API_KEY: "ds-test-key",
+        OPENROUTER_API_KEY: "or-test-key",
+        OPENROUTER_BASE_URL: "https://openrouter.ai/api/v1",
+        DEEPSEEK_BASE_URL: "https://api.deepseek.com",
+      };
+
+      const res = await callLlmChat(env, "test", { modelPreference: "claude-sonnet" });
+      expect(res.provider).toBe("deepseek");
+      expect(res.modelUsed).toBe("deepseek-v4-pro");
+      expect(res.routeWarning).toContain("claude-sonnet");
+      expect(res.routeWarning).toContain("Insufficient credits");
+
+      const flashRes = await callLlmChat(env, "test", { modelPreference: "deepseek-flash" });
+      expect(flashRes.provider).toBe("deepseek");
+      expect(flashRes.modelUsed).toBe("deepseek-flash");
+      expect(flashRes.routeWarning).toBeUndefined();
     } finally {
       spy.mockRestore();
     }

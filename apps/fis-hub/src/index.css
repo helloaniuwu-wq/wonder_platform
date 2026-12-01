@@ -804,7 +804,7 @@ tbody tr:hover td {
   align-items: center;
   justify-content: center;
   padding: 1rem;
-  z-index: 2000;
+  z-index: 10050;
 }
 
 .modal-content {
@@ -1819,9 +1819,19 @@ input:checked + .slider:before {
 .ips-table tfoot td {
   background: #EFECE4;
   font-weight: 700;
-  padding: 9px 10px;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  vertical-align: middle;
+  padding: 9px 8px;
   border-top: 1.5px solid #1E4D3B;
   color: #141413;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: break-word;
+}
+.ips-table.ips-table-compact tfoot td {
+  font-size: 0.72rem;
+  padding: 6px 6px;
 }
 .ips-mono {
   font-family: var(--font-mono);
@@ -1900,6 +1910,10 @@ input:checked + .slider:before {
   }
 
   .app-layout > *:not(.wealth-report-overlay) {
+    display: none !important;
+  }
+
+  .modal-overlay {
     display: none !important;
   }
 

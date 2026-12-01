@@ -2,10 +2,16 @@
  * 策略实验室：标的与权重、蒙特卡洛参数、储蓄险/ILP、方案保存与加载、报告生成。
  * 从 App.jsx 原样搬出，行为不变。
  */
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { authHeaders } from '../utils/auth';
+import { buildRiskProfileReportContext, extractFisConstraints } from '../utils/riskConstraints';
 
-export function useStrategyLab({ activeTab, currentUser }) {
+export function useStrategyLab({
+  activeTab,
+  currentUser,
+  activeRiskConstraint = null,
+  setActiveRiskConstraint = null,
+}) {
   // Strategy Lab State
   const [labIsins, setLabIsins] = useState(['VOO', 'QQQ', 'IE0033534557']);
   const [labInput, setLabInput] = useState('');
@@ -48,7 +54,46 @@ export function useStrategyLab({ activeTab, currentUser }) {
   const [reportModalOpen, setReportModalOpen] = useState(false);
   const [briefReportOpen, setBriefReportOpen] = useState(false);
   const [clientInfoModalOpen, setClientInfoModalOpen] = useState(false);
-  const [clientInfo, setClientInfo] = useState(null);
+  const [clientInfo, setClientInfo] = useState(() => {
+    try {
+      const raw = localStorage.getItem('ww_lab_client_info_draft');
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  });
+  const [reportNarrative, setReportNarrative] = useState(() => {
+    try {
+      const raw = localStorage.getItem('ww_lab_report_narrative_draft');
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      if (clientInfo) {
+        localStorage.setItem('ww_lab_client_info_draft', JSON.stringify(clientInfo));
+      } else {
+        localStorage.removeItem('ww_lab_client_info_draft');
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [clientInfo]);
+
+  useEffect(() => {
+    try {
+      if (reportNarrative) {
+        localStorage.setItem('ww_lab_report_narrative_draft', JSON.stringify(reportNarrative));
+      } else {
+        localStorage.removeItem('ww_lab_report_narrative_draft');
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [reportNarrative]);
   const [showMcDoc, setShowMcDoc] = useState(false);
   // Saved Scenarios State
   const [scenariosDrawer, setScenariosDrawer] = useState(false);
@@ -135,55 +180,96 @@ export function useStrategyLab({ activeTab, currentUser }) {
 
   // ── Strategy Lab Handlers ────────────────────────────────────────────────
 
-  // 点击「预览报告」→ 若已有顾问页带来的完整客户画像，直接开启建议书；否则先弹补充窗
+  // 将实验室已载入的风测约束实时合并进客户画像上下文，确保报告与 AI 始终拿到最新风测信息
+  const effectiveClientInfo = useMemo(() => {
+    const base = clientInfo && typeof clientInfo === 'object' ? { ...clientInfo } : null;
+    if (activeRiskConstraint) {
+      const rpCtx = buildRiskProfileReportContext(activeRiskConstraint);
+      if (!base) {
+        return {
+          name:
+            activeRiskConstraint.respondent_name &&
+            activeRiskConstraint.respondent_name !== '未命名问卷档案'
+              ? activeRiskConstraint.respondent_name
+              : '',
+          risk_profile: rpCtx,
+        };
+      }
+      if (!base.risk_profile || base.risk_profile.id !== activeRiskConstraint.id) {
+        base.risk_profile = rpCtx;
+      }
+      return base;
+    }
+    return base;
+  }, [clientInfo, activeRiskConstraint]);
+
+  // 点击「生成投顾建议书」→ 若已有完整客户档案则按首选版式开启建议书；否则弹出一体化工作台（含问卷匹配与版式选择）
   const handleGenerateReport = () => {
     if (!labData?.monte_carlo) {
       alert('请先执行蒙特卡洛测算，再生成报告。');
       return;
     }
     if (
-      clientInfo &&
-      (clientInfo.name || clientInfo.extra_notes || clientInfo.risk_label_zh || clientInfo.basket_title)
+      effectiveClientInfo &&
+      (effectiveClientInfo.name || effectiveClientInfo.extra_notes || effectiveClientInfo.risk_label_zh || effectiveClientInfo.basket_title)
     ) {
-      setReportModalOpen(true);
+      if (effectiveClientInfo.preferred_format === 'brief') {
+        setBriefReportOpen(true);
+      } else {
+        setReportModalOpen(true);
+      }
     } else {
       setClientInfoModalOpen(true);
     }
   };
 
-  // 用户填写信息后确认 → 合并保存；若当前未打开报告则打开建议书
+  // 用户填写信息后确认 → 合并保存；若当前未打开报告则按所选版式打开建议书
   const handleClientInfoConfirm = (info) => {
     setClientInfo((prev) => ({ ...(prev || {}), ...info }));
+    setClientInfoModalOpen(false);
+    if (!briefReportOpen && !reportModalOpen) {
+      if (info?.preferred_format === 'brief') {
+        setBriefReportOpen(true);
+      } else {
+        setReportModalOpen(true);
+      }
+    }
+  };
+
+  // 用户点击跳过 → 清空客户信息，若当前未打开简报版则打开完整版报告
+  const handleClientInfoSkip = () => {
+    setClientInfo(null);
     setClientInfoModalOpen(false);
     if (!briefReportOpen) {
       setReportModalOpen(true);
     }
   };
 
-  // 用户点击跳过 → 清空客户信息，直接打开报告
-  const handleClientInfoSkip = () => {
-    setClientInfo(null);
-    setClientInfoModalOpen(false);
-    setReportModalOpen(true);
-  };
-
   // 后端 Word 文档生成（支持把网页已生成的 AI/人工编辑文案直接写入 .docx）
-  const handleGenerateWordReport = async (customNarrative = null) => {
+  const handleGenerateWordReport = async (customNarrative = null, modelPref = 'deepseek-pro', clientInfoOverride = null) => {
     if (!labData?.monte_carlo) {
       alert('请先执行蒙特卡洛测算，再生成报告。');
       return;
     }
+    const effectiveNarrative =
+      customNarrative && typeof customNarrative === 'object'
+        ? customNarrative
+        : reportNarrative && typeof reportNarrative === 'object'
+          ? reportNarrative
+          : null;
+    const payloadClientInfo = clientInfoOverride || effectiveClientInfo || {};
     setReportLoading(true);
     try {
       const res = await fetch('/api/lab/generate-report', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({
+          model: modelPref || 'deepseek-pro',
           lab_result: labData,
-          client_info: clientInfo || {},
+          client_info: payloadClientInfo,
           stress_test: stressTestData || null,
           base_currency: labBaseCurrency || labData.base_currency || 'USD',
-          ai_narrative: customNarrative && typeof customNarrative === 'object' ? customNarrative : null,
+          ai_narrative: effectiveNarrative,
           mc_settings: {
             capital:            Number(labMcSettings.capital),
             years:              Number(labMcSettings.years),
@@ -318,6 +404,12 @@ export function useStrategyLab({ activeTab, currentUser }) {
         irr_p10: mc?.irr?.p10 ?? null,
         irr_p90: mc?.irr?.p90 ?? null,
         success_rate: mc?.success_rate ?? null,
+        solvency_rate: mc?.solvency_rate ?? null,
+        drawdown: mc?.drawdown ?? null,
+        combined_drawdown: mc?.combined_drawdown ?? null,
+        insurance_stats: mc?.insurance_stats ?? null,
+        asset_stats: labData?.asset_stats ?? null,
+        portfolio_diagnostics: labData?.portfolio_diagnostics ?? null,
         capital: labMcSettings.capital,
         withdrawal: labMcSettings.withdrawal,
         years: labMcSettings.years,
@@ -339,6 +431,9 @@ export function useStrategyLab({ activeTab, currentUser }) {
         insurance_plan: insuranceEnabled ? insurancePlan : null,
         insurance_alpha_low: insuranceEnabled ? insuranceAlphaLow : null,
         insurance_alpha_high: insuranceEnabled ? insuranceAlphaHigh : null,
+        client_info: effectiveClientInfo || null,
+        ai_narrative: reportNarrative || null,
+        stress_test: stressTestData || null,
       };
 
       const isUpdate = saveMode === 'update' && saveTargetId != null;
@@ -367,6 +462,41 @@ export function useStrategyLab({ activeTab, currentUser }) {
     } finally {
       setScenarioSaving(false);
     }
+  };
+
+  const handleSaveReportToScenario = async (narrativeOverride = null, options = { silent: false }) => {
+    const nextNarrative = narrativeOverride !== null ? narrativeOverride : reportNarrative;
+    if (narrativeOverride !== null) {
+      setReportNarrative(narrativeOverride);
+    }
+    if (activeScenarioId != null) {
+      setScenarioSaving(true);
+      try {
+        const res = await fetch(`/api/lab/scenarios/${activeScenarioId}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', ...authHeaders() },
+          body: JSON.stringify({
+            client_info: effectiveClientInfo || null,
+            ai_narrative: nextNarrative || null,
+            stress_test: stressTestData || null,
+          }),
+        });
+        if (!res.ok) throw new Error(await res.text());
+        fetchSavedScenarios();
+        return { saved: true, scenarioName: activeScenarioName };
+      } catch (e) {
+        if (!options?.silent) {
+          alert('保存报告失败: ' + e.message);
+        }
+        return { saved: false, error: e.message };
+      } finally {
+        setScenarioSaving(false);
+      }
+    }
+    if (!options?.silent) {
+      openSaveScenarioDialog('new');
+    }
+    return { saved: false, prompted: !options?.silent };
   };
 
   const handleLoadScenario = async (id) => {
@@ -430,10 +560,19 @@ export function useStrategyLab({ activeTab, currentUser }) {
       setActiveScenarioId(Number(data.id));
       setActiveScenarioName(data.name || '');
       setCopiedPortfolioBanner(null);
+      setClientInfo(data.client_info || null);
+      if (setActiveRiskConstraint) {
+        const rp = data.client_info?.risk_profile;
+        setActiveRiskConstraint(rp ? extractFisConstraints(rp) : null);
+      }
+      setReportNarrative(data.ai_narrative || null);
+      setStressTestData(data.stress_test || null);
       // Restore chart data into labData structure
       setLabData(prev => ({
         ...(prev || {}),
         ...summary,
+        asset_stats: summary.asset_stats || prev?.asset_stats || {},
+        portfolio_diagnostics: summary.portfolio_diagnostics || prev?.portfolio_diagnostics || null,
         mc_target_label: 'custom_portfolio',
         custom_portfolio: {
           allocations: normAllocations,
@@ -450,6 +589,10 @@ export function useStrategyLab({ activeTab, currentUser }) {
             ...(summary.irr_p90 !== undefined ? { p90: summary.irr_p90 } : {}),
           },
           success_rate: summary.success_rate ?? null,
+          solvency_rate: summary.solvency_rate ?? null,
+          drawdown: summary.drawdown ?? { p10: 0, p50: 0, p90: 0 },
+          combined_drawdown: summary.combined_drawdown ?? { p10: 0, p50: 0, p90: 0 },
+          insurance_stats: summary.insurance_stats ?? null,
         },
         _restored_from: data.name,
       }));
@@ -516,6 +659,7 @@ export function useStrategyLab({ activeTab, currentUser }) {
     clearActiveScenario();
     setCopiedPortfolioBanner(null);
     setScenarioName('');
+    setReportNarrative(null);
   };
   // ───────────────────────────────────────────────────────────────────────────
 
@@ -618,6 +762,7 @@ export function useStrategyLab({ activeTab, currentUser }) {
 
   const applyLabTemplate = (isins, specificWeights = null) => {
     setCopiedPortfolioBanner(null);
+    setReportNarrative(null);
     setLabMode('custom'); // 套用模板意味着由模板给出权重
     setLabIsins(isins);
     if (specificWeights) {
@@ -681,8 +826,11 @@ export function useStrategyLab({ activeTab, currentUser }) {
     setBriefReportOpen,
     clientInfoModalOpen,
     setClientInfoModalOpen,
-    clientInfo,
+    clientInfo: effectiveClientInfo,
     setClientInfo,
+    reportNarrative,
+    setReportNarrative,
+    handleSaveReportToScenario,
     showMcDoc,
     setShowMcDoc,
     scenariosDrawer,

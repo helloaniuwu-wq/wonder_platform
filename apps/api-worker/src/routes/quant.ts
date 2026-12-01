@@ -935,6 +935,7 @@ ${ilasConstraintRule}
       provider: llmResult.provider,
       reasoning: llmResult.reasoning || null,
       fallback_reason: llmResult.fallbackReason || null,
+      route_warning: llmResult.routeWarning || null,
       candidate_pool_count: candidatePool.length,
     });
   }
@@ -1026,6 +1027,7 @@ ${ilasConstraintRule}
         provider: llmResult.provider,
         reasoning: llmResult.reasoning || null,
         fallback_reason: llmResult.fallbackReason || null,
+        route_warning: llmResult.routeWarning || null,
         candidate_pool_count: candidatePool.length,
       });
     } catch (err: any) {
@@ -1451,4 +1453,135 @@ quantRouter.delete("/funds/:slug/admin-core-pick", async (c) => {
     admin_core_reasons: [],
     admin_core_note: null,
   });
+});
+
+// ── 13. Advisory Client Cases & AI Report Persistence ───────────────────────
+const advisoryCasesInitializedDbs = new WeakSet<D1Database>();
+let advisoryCasesProdInitialized = false;
+
+export async function ensureAdvisoryCasesSchema(db: D1Database): Promise<void> {
+  const hasBatch = typeof (db as any).batch === "function";
+  if (advisoryCasesInitializedDbs.has(db) || (advisoryCasesProdInitialized && hasBatch)) return;
+
+  const stmts = [
+    db.prepare(
+      `CREATE TABLE IF NOT EXISTS advisory_cases (
+        id             TEXT PRIMARY KEY,
+        user_id        TEXT NOT NULL,
+        client_name    TEXT NOT NULL DEFAULT '',
+        payload_json   TEXT NOT NULL DEFAULT '{}',
+        has_ai_report  INTEGER NOT NULL DEFAULT 0,
+        created_at     TEXT NOT NULL DEFAULT (datetime('now')),
+        updated_at     TEXT NOT NULL DEFAULT (datetime('now'))
+      )`
+    ),
+    db.prepare("CREATE INDEX IF NOT EXISTS idx_advisory_cases_user ON advisory_cases(user_id, updated_at DESC)"),
+  ];
+
+  if (hasBatch) {
+    await db.batch(stmts);
+    advisoryCasesProdInitialized = true;
+  } else {
+    for (const s of stmts) {
+      await s.run();
+    }
+  }
+  advisoryCasesInitializedDbs.add(db);
+}
+
+quantRouter.get("/advisory-cases", async (c) => {
+  const user = await requireUser(c);
+  await ensureAdvisoryCasesSchema(c.env.DB);
+  const { results } = await c.env.DB.prepare(
+    "SELECT id, user_id, client_name, payload_json, has_ai_report, created_at, updated_at FROM advisory_cases WHERE user_id = ? ORDER BY updated_at DESC LIMIT 50"
+  )
+    .bind(user.id)
+    .all<any>();
+
+  const cases = (results || []).map((row) => {
+    let parsed: Record<string, any> = {};
+    try {
+      parsed = JSON.parse(row.payload_json || "{}") || {};
+    } catch {
+      parsed = {};
+    }
+    return {
+      ...parsed,
+      id: parsed.id || row.id,
+      clientName: parsed.clientName || row.client_name || "",
+      savedAt: parsed.savedAt || row.updated_at || row.created_at,
+      hasAiReport: Boolean(row.has_ai_report),
+    };
+  });
+
+  return c.json({ cases });
+});
+
+quantRouter.post("/advisory-cases", async (c) => {
+  const user = await requireUser(c);
+  await ensureAdvisoryCasesSchema(c.env.DB);
+  const body = await c.req.json<any>().catch(() => ({}));
+  const id = String(body?.id || `adv_${Date.now()}`).trim();
+  if (!id) throw new HttpError(400, "Case id is required");
+
+  const existing = await c.env.DB.prepare("SELECT user_id FROM advisory_cases WHERE id = ?")
+    .bind(id)
+    .first<{ user_id: string }>();
+  if (existing && existing.user_id !== user.id) {
+    throw new HttpError(403, "Forbidden");
+  }
+
+  const clientName = String(body?.clientName || body?.formData?.clientName || "").trim();
+  const savedAt = String(body?.savedAt || new Date().toISOString());
+  const hasAiByBasket = Boolean(
+    body?.aiAnalysisByBasket &&
+      typeof body.aiAnalysisByBasket === "object" &&
+      Object.values(body.aiAnalysisByBasket).some((item: any) => Boolean(item && item.analysis))
+  );
+  const hasAiReport = Boolean(body?.aiAnalysis?.analysis || hasAiByBasket) ? 1 : 0;
+
+  const payload = {
+    id,
+    savedAt,
+    clientName,
+    formData: body?.formData || {},
+    result: body?.result ?? null,
+    aiAnalysis: body?.aiAnalysis ?? null,
+    aiAnalysisByBasket: body?.aiAnalysisByBasket ?? null,
+  };
+
+  await c.env.DB.prepare(
+    `INSERT INTO advisory_cases (id, user_id, client_name, payload_json, has_ai_report, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       client_name = excluded.client_name,
+       payload_json = excluded.payload_json,
+       has_ai_report = excluded.has_ai_report,
+       updated_at = excluded.updated_at`
+  )
+    .bind(id, user.id, clientName, JSON.stringify(payload), hasAiReport, savedAt, savedAt)
+    .run();
+
+  return c.json({ success: true, id, savedAt, has_ai_report: Boolean(hasAiReport) });
+});
+
+quantRouter.delete("/advisory-cases/:id", async (c) => {
+  const user = await requireUser(c);
+  await ensureAdvisoryCasesSchema(c.env.DB);
+  const id = String(c.req.param("id") || "").trim();
+  if (!id) throw new HttpError(400, "Case id is required");
+
+  const existing = await c.env.DB.prepare("SELECT user_id FROM advisory_cases WHERE id = ?")
+    .bind(id)
+    .first<{ user_id: string }>();
+  if (!existing) return c.json({ success: true, id });
+  if (existing.user_id !== user.id) {
+    throw new HttpError(403, "Forbidden");
+  }
+
+  await c.env.DB.prepare("DELETE FROM advisory_cases WHERE id = ? AND user_id = ?")
+    .bind(id, user.id)
+    .run();
+
+  return c.json({ success: true, id });
 });

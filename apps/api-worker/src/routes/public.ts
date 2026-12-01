@@ -13,6 +13,7 @@ import { getCookie } from "hono/cookie";
 import { Env, Variables } from "../types";
 import { getOptionalUser } from "../utils/auth";
 import { RESTRICTED_ARTICLES } from "../data/restrictedArticles";
+import { callLlmChat } from "../services/llm";
 
 type Ctx = { Bindings: Env; Variables: Variables };
 export const publicRouter = new Hono<Ctx>();
@@ -201,33 +202,21 @@ publicRouter.post("/xhs-generate", async (c) => {
 内容素材：
 ${textContent}`;
 
-    const aiRes = await fetch("https://openrouter.ai/api/v1/chat/completions", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${c.env.OPENROUTER_API_KEY}`,
-        "HTTP-Referer": "https://wonderwisdom.online",
-        "X-Title": "Wonder Hub",
-      },
-      body: JSON.stringify({
-        model: "deepseek/deepseek-v4-pro",
-        messages: [
-          { role: "system", content: "You are an expert copywriter for Xiaohongshu." },
-          { role: "user", content: prompt },
-        ],
-        temperature: 0.7,
-      }),
+    const llmRes = await callLlmChat(c.env, prompt, {
+      modelPreference: "deepseek-pro",
+      temperature: 0.7,
+      maxTokens: 4096,
+      systemPrompt: "You are an expert copywriter for Xiaohongshu.",
+      useUpstreamStream: true,
     });
-
-    if (!aiRes.ok) {
-      console.error(`AI API failed: ${aiRes.status} - ${await aiRes.text()}`);
-      return c.json({ error: "AI 生成失败" }, 500);
+    if (llmRes.provider === "fallback_rule" || !llmRes.text.trim()) {
+      console.error(`XHS AI fallback/failed: ${llmRes.fallbackReason || "empty"}`);
+      return c.json({ error: llmRes.fallbackReason || "AI 生成失败" }, 500);
     }
-    const aiData = (await aiRes.json()) as { choices: { message: { content: string } }[] };
-    const markdown = aiData.choices[0].message.content
+    const markdown = llmRes.text
       .replace(/^```markdown\n/, "")
       .replace(/\n```$/, "");
-    return c.json({ markdown });
+    return c.json({ markdown, model_used: llmRes.modelUsed, provider: llmRes.provider });
   } catch (err) {
     console.error("XHS AI Error:", err);
     return c.json({ error: "AI 生成失败" }, 500);

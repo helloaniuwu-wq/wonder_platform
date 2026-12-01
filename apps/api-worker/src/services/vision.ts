@@ -2,16 +2,16 @@ import type { Env } from "../types";
 
 /**
  * 视觉模型链（按顺序尝试，只有前一个失败才用下一个）：
- *   1. dots-studio/dots-3-note-preview:free  $0/次 —— 对 4032×3024 实拍大图、旋转图、PDF 都能正确读数
- *   2. nvidia/nemotron-3.5-super-vl:free     $0/次 —— 转正/压缩图、PDF 表现好；超大原图会被上游以 415 拒绝
- *   3. inclusionai/ling-3.0-flash-vl         ~$0.00015/次 —— 最后防线，只在两个免费模型都失效时才产生费用
+ *   1. nvidia/nemotron-3.5-super-vl:free     $0/次 —— 转正/压缩图、PDF 表现好（原 dots-3-note-preview:free 已从 OpenRouter 下架）
+ *   2. inclusionai/lingsante-3.1-air-vl      ~$0.0001/次 —— 高精度实拍凭证与月结单多模态模型
+ *   3. inclusionai/ling-3.0-flash-vl         ~$0.0001/次 —— 最后防线兜底
  *
  * 不要再把 google/gemma-3-4b-it 放到链里：它是 4B 小模型，读不清实拍凭证时会
  * 照抄提示词里的示例数字编造出一套自洽但完全错误的金额/日期（2026-11-12 故障即此）。
  */
 const DEFAULT_MODELS = [
-  "dots-studio/dots-3-note-preview:free",
   "nvidia/nemotron-3.5-super-vl:free",
+  "inclusionai/lingsante-3.1-air-vl",
   "inclusionai/ling-3.0-flash-vl",
 ];
 

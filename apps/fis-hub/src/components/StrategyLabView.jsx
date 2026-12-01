@@ -1,4 +1,5 @@
 import React from 'react';
+import { createPortal } from 'react-dom';
 import { useLang } from '../i18n/langCore';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer,
@@ -372,6 +373,23 @@ const StrategyLabView = ({
               title="载入客户三维风险问卷约束，实时核对组合波动、回撤与权益红线"
             >
               <ShieldCheck size={14} /> {activeRiskConstraint ? `风测约束: L${activeRiskConstraint.effective_level}` : '🧭 载入风测约束'}
+            </button>
+            <button
+              type="button"
+              onClick={() => handleGenerateReport && handleGenerateReport()}
+              disabled={!labData?.monte_carlo}
+              className="action-btn-secondary"
+              style={{
+                fontSize: '0.8rem',
+                padding: '6px 12px',
+                borderColor: 'var(--accent-secondary)',
+                color: 'var(--accent-secondary)',
+                opacity: !labData?.monte_carlo ? 0.45 : 1,
+                cursor: !labData?.monte_carlo ? 'not-allowed' : 'pointer',
+              }}
+              title={!labData?.monte_carlo ? '请先执行回测与蒙特卡洛测算，再生成投顾建议书' : '打开投顾建议书工作台（关联客户风险问卷、选择完整版/简报版）'}
+            >
+              <FileText size={14} /> {lang === 'en' ? 'Generate IPS Report' : '生成投顾建议书'}
             </button>
             <div style={{
               fontFamily: 'var(--font-display)',
@@ -2094,7 +2112,7 @@ const StrategyLabView = ({
                       cursor: !labData?.monte_carlo ? 'not-allowed' : 'pointer',
                     }}
                   >
-                    <FileText size={15} aria-hidden="true" /> 预览客户版报告
+                    <FileText size={15} aria-hidden="true" /> 生成投顾建议书
                   </button>
 
                   {labData?.monte_carlo && (
@@ -2391,7 +2409,7 @@ const StrategyLabView = ({
       </div>
 
       {/* ── Save Scenario Dialog ────────────────────────────────────────────── */}
-      {saveDialogOpen && (
+      {saveDialogOpen && createPortal(
         <div className="modal-overlay" onClick={() => setSaveDialogOpen(false)}>
           <div className="glass-card modal-content" style={{ maxWidth: '440px' }} onClick={e => e.stopPropagation()}>
             <h3 style={{ margin: '0 0 6px', fontSize: '1.3rem' }}>
@@ -2404,7 +2422,7 @@ const StrategyLabView = ({
                 : '保存策略方案'}
             </h3>
             <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginBottom: '14px' }}>
-              将保存当前资产标的、权重配置、MC 参数及 ILP / 储蓄险设置
+              将保存当前资产标的、权重配置、MC 参数、ILP/储蓄险及客户建议书与 AI 定制叙事
             </div>
 
             {savedScenarios.length > 0 && setSaveMode && (
@@ -2523,7 +2541,8 @@ const StrategyLabView = ({
               </button>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {showSavedListModal && (
@@ -2569,11 +2588,16 @@ const StrategyLabView = ({
                     onMouseLeave={(e) => (e.currentTarget.style.borderColor = isCurrent ? 'var(--accent-color)' : 'var(--border-subtle)')}
                   >
                     <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
-                      <div style={{ fontWeight: 700, fontSize: '0.96rem', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <div style={{ fontWeight: 700, fontSize: '0.96rem', display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                         <span>{sc.name}</span>
                         {isCurrent && (
                           <span style={{ fontSize: '0.68rem', padding: '1px 6px', borderRadius: '4px', background: 'var(--accent-color)', color: '#fff', fontWeight: 600 }}>
                             {lang === 'en' ? 'Active' : '当前方案'}
+                          </span>
+                        )}
+                        {sc.has_ai_narrative && (
+                          <span style={{ fontSize: '0.68rem', padding: '1px 6px', borderRadius: '4px', background: 'rgba(154,111,56,0.16)', border: '1px solid rgba(154,111,56,0.38)', color: 'var(--accent-secondary)', fontWeight: 700 }}>
+                            ✦ 含 AI 建议书
                           </span>
                         )}
                       </div>

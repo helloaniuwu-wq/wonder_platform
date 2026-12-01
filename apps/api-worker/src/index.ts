@@ -187,19 +187,20 @@ app.route("/", api);
  * calculateNav() 刷新统计并把曲线末端校准到最新 NAV，一次调用同时更新「报告数字」
  * 与「历史曲线」。只刷统计会让曲线缓存停在旧口径，第二天又出现末端跳空。
  */
-async function refreshPortfolioStats(env: Env, limit = 6) {
+async function refreshPortfolioStats(env: Env, limit = 4) {
   const { results } = await env.DB.prepare(
-    `SELECT p.id FROM portfolios p
+    `SELECT p.id, p.name FROM portfolios p
      LEFT JOIN portfolio_stats_cache c ON c.portfolio_id = p.id
      ORDER BY COALESCE(c.last_updated, '1970-01-01') ASC
      LIMIT ?`
   )
     .bind(limit)
-    .all<{ id: number }>();
+    .all<{ id: number; name: string }>();
 
   const rows = results || [];
   let ok = 0;
   let failed = 0;
+  const failures: string[] = [];
 
   // 先按标的去重预热行情缓存，避免多个组合持有同一标的新增重复外部请求
   if (rows.length > 0) {
@@ -211,40 +212,37 @@ async function refreshPortfolioStats(env: Env, limit = 6) {
         .bind(...rows.map((r) => r.id))
         .all<{ isin: string }>();
       const uniqueIsins = (isinRows || []).map((r) => r.isin).filter(Boolean);
-      for (let i = 0; i < uniqueIsins.length; i += 4) {
-        await Promise.allSettled(uniqueIsins.slice(i, i + 4).map((isin) => getMarketData(env.DB, isin)));
+      for (let i = 0; i < uniqueIsins.length; i += 2) {
+        await Promise.allSettled(uniqueIsins.slice(i, i + 2).map((isin) => getMarketData(env.DB, isin)));
       }
     } catch (e) {
       console.warn("[cron] unique ISIN pre-warm failed:", e);
     }
   }
 
-  for (let i = 0; i < rows.length; i += 2) {
-    const batch = rows.slice(i, i + 2);
-    const settled = await Promise.allSettled(
-      batch.map(async (row) => {
-        const id = Number(row.id);
-        const engine = new PortfolioEngine(env.DB, id);
-        await engine.init();
-        // 同时刷新统计缓存与历史曲线，保证曲线末端与报告 NAV 永远对齐
-        const hist = await engine.getHistoricalChartData();
-        if (Array.isArray(hist) && hist.length > 0) {
-          await env.DB.prepare("UPDATE portfolio_stats_cache SET historical_chart = ? WHERE portfolio_id = ?")
-            .bind(JSON.stringify(hist), id)
-            .run();
-        }
-      })
-    );
-    for (const [idx, r] of settled.entries()) {
-      if (r.status === "fulfilled") ok++;
-      else {
-        failed++;
-        console.error(`[cron] portfolio ${batch[idx].id} refresh failed:`, r.reason);
+  // 顺序刷新各组合，避免与监控任务叠加并发触发 Worker 子请求/CPU 限制
+  for (const row of rows) {
+    const id = Number(row.id);
+    try {
+      const engine = new PortfolioEngine(env.DB, id);
+      await engine.init();
+      // 同时刷新统计缓存与历史曲线，保证曲线末端与报告 NAV 永远对齐
+      const hist = await engine.getHistoricalChartData();
+      if (Array.isArray(hist) && hist.length > 0) {
+        await env.DB.prepare("UPDATE portfolio_stats_cache SET historical_chart = ? WHERE portfolio_id = ?")
+          .bind(JSON.stringify(hist), id)
+          .run();
       }
+      ok++;
+    } catch (e: any) {
+      failed++;
+      const msg = e?.message || String(e);
+      failures.push(`#${id} ${row.name || ""}: ${msg}`);
+      console.error(`[cron] portfolio ${id} refresh failed:`, e);
     }
   }
   console.log(`[cron] stats cache refreshed ok=${ok} failed=${failed} total=${rows.length}`);
-  return { ok, failed, total: rows.length };
+  return { ok, failed, total: rows.length, failures };
 }
 
 export default {
@@ -252,26 +250,37 @@ export default {
   async scheduled(event: ScheduledEvent, env: Env, ctx: ExecutionContext) {
     console.log("Daily Cron Triggered:", event.cron);
     ctx.waitUntil(
-      Promise.allSettled([
-        refreshPortfolioStats(env).then((res) => {
-          if (res.failed > 0) {
-            return sendQuantAlert(
-              env,
-              "FIS 組合定時刷新部分失敗",
-              [`ok=${res.ok}, failed=${res.failed}, total=${res.total}`],
-              "WARN"
-            );
-          }
-        }),
-        runQuantWatchdog(env).then((rep) => {
+      (async () => {
+        try {
+          const rep = await runQuantWatchdog(env);
           if (!rep.healthy) {
             console.warn("[quant-watchdog] findings:", JSON.stringify(rep));
           }
-        }),
-        runDailyPortfolioMonitor(env).then((mon) => {
+        } catch (e) {
+          console.error("[cron] quantWatchdog failed:", e);
+        }
+
+        try {
+          const res = await refreshPortfolioStats(env, 4);
+          if (res.failed > 0) {
+            await sendQuantAlert(
+              env,
+              "FIS 組合定時刷新部分失敗",
+              [`ok=${res.ok}, failed=${res.failed}, total=${res.total}`, ...res.failures],
+              "WARN"
+            );
+          }
+        } catch (e) {
+          console.error("[cron] refreshPortfolioStats failed:", e);
+        }
+
+        try {
+          const mon = await runDailyPortfolioMonitor(env, 4);
           console.log(`[cron] portfolio monitor checked=${mon.checked} alerts=${mon.alerts}`);
-        }),
-      ])
+        } catch (e) {
+          console.error("[cron] portfolioMonitor failed:", e);
+        }
+      })()
     );
   },
 };

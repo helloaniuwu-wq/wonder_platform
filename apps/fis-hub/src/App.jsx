@@ -216,6 +216,9 @@ function App() {
     setClientInfoModalOpen,
     clientInfo,
     setClientInfo,
+    reportNarrative,
+    setReportNarrative,
+    handleSaveReportToScenario,
     showMcDoc,
     setShowMcDoc,
     savedScenarios,
@@ -254,7 +257,7 @@ function App() {
     handleRenameScenario,
     handleRunLabAnalysis,
     applyLabTemplate,
-  } = useStrategyLab({ activeTab, currentUser });
+  } = useStrategyLab({ activeTab, currentUser, activeRiskConstraint, setActiveRiskConstraint });
 
   // Wonder Quant 基金量化库（306 只基金体检 + 对比 + 健康度）
   const {
@@ -496,6 +499,7 @@ function App() {
       }
     });
     applyLabTemplate(ids, weightsObj);
+    setReportNarrative(null);
     if (profile?.currency) setLabBaseCurrency(profile.currency);
     if (profile) {
       const d = profile.lab_directives;
@@ -1456,14 +1460,6 @@ function App() {
         portfolios={portfolios} activeId={activeId}
       />
       <McDocModal showMcDoc={showMcDoc} setShowMcDoc={setShowMcDoc} />
-      {clientInfoModalOpen && (
-        <ClientInfoModal
-          initialInfo={clientInfo}
-          onConfirm={handleClientInfoConfirm}
-          onSkip={handleClientInfoSkip}
-          onClose={() => setClientInfoModalOpen(false)}
-        />
-      )}
       {reportModalOpen && labData?.monte_carlo && (
         <WealthReport
           labData={labData} labIsins={labIsins} labMcSettings={labMcSettings}
@@ -1474,6 +1470,13 @@ function App() {
           ilpEnabled={ilpEnabled} ilpConfig={ilpConfig}
           insuranceEnabled={insuranceEnabled} insurancePlan={insurancePlan}
           clientInfo={clientInfo}
+          activeRiskConstraint={activeRiskConstraint}
+          reportNarrative={reportNarrative}
+          onNarrativeChange={setReportNarrative}
+          onSaveToScenario={handleSaveReportToScenario}
+          activeScenarioId={activeScenarioId}
+          activeScenarioName={activeScenarioName}
+          scenarioSaving={scenarioSaving}
           onOpenClientInfo={() => setClientInfoModalOpen(true)}
           onClose={() => setReportModalOpen(false)}
           onGenerateWord={handleGenerateWordReport}
@@ -1492,11 +1495,29 @@ function App() {
           insuranceEnabled={insuranceEnabled}
           insurancePlan={insurancePlan}
           clientInfo={clientInfo}
+          activeRiskConstraint={activeRiskConstraint}
+          reportNarrative={reportNarrative}
+          onSaveToScenario={handleSaveReportToScenario}
+          activeScenarioId={activeScenarioId}
+          activeScenarioName={activeScenarioName}
+          scenarioSaving={scenarioSaving}
           onOpenClientInfo={() => setClientInfoModalOpen(true)}
           onGenerateWord={handleGenerateWordReport}
           reportLoading={reportLoading}
           onClose={() => setBriefReportOpen(false)}
           onSwitchProfessional={() => { setBriefReportOpen(false); setReportModalOpen(true); }}
+        />
+      )}
+      {clientInfoModalOpen && (
+        <ClientInfoModal
+          initialInfo={clientInfo}
+          isReportOpen={reportModalOpen || briefReportOpen}
+          currentUser={currentUser}
+          activeRiskConstraint={activeRiskConstraint}
+          onBindRiskConstraint={(constraint) => setActiveRiskConstraint(constraint)}
+          onConfirm={handleClientInfoConfirm}
+          onSkip={handleClientInfoSkip}
+          onClose={() => setClientInfoModalOpen(false)}
         />
       )}
       <ILPEnrollmentBonusModal

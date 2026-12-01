@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import { X, Upload, ShieldCheck, RefreshCw } from 'lucide-react';
 import { authHeaders } from '../../utils/auth';
 import { extractFisConstraints } from '../../utils/riskConstraints';
@@ -73,12 +74,13 @@ export default function RiskProfilePickerModal({
       .some((v) => String(v || '').toLowerCase().includes(t));
   });
 
-  return (
+  return createPortal(
     <div
+      className="no-print"
       style={{
         position: 'fixed',
         inset: 0,
-        zIndex: 1200,
+        zIndex: 10200,
         background: 'rgba(10, 15, 25, 0.55)',
         backdropFilter: 'blur(4px)',
         display: 'flex',
@@ -198,6 +200,7 @@ export default function RiskProfilePickerModal({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

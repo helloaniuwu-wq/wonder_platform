@@ -11,6 +11,7 @@ interface MockState {
   advisor_clients: Array<{ advisor_id: string; client_id: string; is_active: number }>;
   portfolio_ilp_config: Record<number, { portfolio_id: number; enabled: number; age: number; gender: string; smoker: number; premium: number; currency: string; enrollment_rate: number | null; updated_at: string }>;
   lab_scenarios: Record<number, { id: number; name: string; assets_json: string; weights_json: string; settings_json: string; summary_json: string; chart_json: string; user_id: string | null; created_at: string }>;
+  advisory_cases: Record<string, { id: string; user_id: string; client_name: string; payload_json: string; has_ai_report: number; created_at: string; updated_at: string }>;
   nextScenarioId: number;
 }
 
@@ -56,6 +57,10 @@ function createMockDb(state: MockState): D1Database {
           const sc = state.lab_scenarios[Number(params[0])];
           return (sc || null) as T | null;
         }
+        if (sql.includes("FROM advisory_cases WHERE id = ?")) {
+          const ac = state.advisory_cases[String(params[0])];
+          return (ac || null) as T | null;
+        }
         return null;
       },
       all: async <T = unknown>() => {
@@ -70,6 +75,10 @@ function createMockDb(state: MockState): D1Database {
             ? allRows.filter((s) => s.user_id === params[0])
             : allRows;
           return { results: filtered as T[], success: true, meta: {} as any };
+        }
+        if (sql.includes("FROM advisory_cases WHERE user_id = ?")) {
+          const rows = Object.values(state.advisory_cases).filter((r) => r.user_id === params[0]);
+          return { results: rows as T[], success: true, meta: {} as any };
         }
         return { results: [] as T[], success: true, meta: {} as any };
       },
@@ -114,6 +123,30 @@ function createMockDb(state: MockState): D1Database {
             });
           }
           return { success: true, meta: { changes: row ? 1 : 0, last_row_id: targetId } as any };
+        }
+        if (sql.includes("INSERT INTO advisory_cases")) {
+          const id = String(params[0]);
+          const existing = state.advisory_cases[id];
+          state.advisory_cases[id] = {
+            id,
+            user_id: String(params[1]),
+            client_name: String(params[2] ?? ""),
+            payload_json: String(params[3] ?? "{}"),
+            has_ai_report: Number(params[4] ?? 0),
+            created_at: existing?.created_at || String(params[5] ?? new Date().toISOString()),
+            updated_at: String(params[6] ?? new Date().toISOString()),
+          };
+          return { success: true, meta: { changes: 1, last_row_id: 1 } as any };
+        }
+        if (sql.includes("DELETE FROM advisory_cases WHERE id = ? AND user_id = ?")) {
+          const id = String(params[0]);
+          const uid = String(params[1]);
+          const existing = state.advisory_cases[id];
+          if (existing && existing.user_id === uid) {
+            delete state.advisory_cases[id];
+            return { success: true, meta: { changes: 1, last_row_id: 0 } as any };
+          }
+          return { success: true, meta: { changes: 0, last_row_id: 0 } as any };
         }
         return { success: true, meta: { changes: 1, last_row_id: 1 } as any };
       },
@@ -191,6 +224,7 @@ function makeState(): MockState {
     advisor_clients: [{ advisor_id: "adv-1", client_id: "owner-1", is_active: 1 }],
     portfolio_ilp_config: {},
     lab_scenarios: {},
+    advisory_cases: {},
     nextScenarioId: 1,
   };
 }
@@ -732,5 +766,122 @@ describe("Strategy Lab Scenario Save & Update", () => {
       env
     );
     expect(blockedPut.status).toBe(403);
+
+    // 5. Partial PUT updates ai_narrative & client_info without clobbering existing fields
+    const aiUpdateRes = await app.fetch(
+      new Request("http://localhost/api/lab/scenarios/1", {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          client_info: { name: "Erin", age: 42, extra_notes: "关注抗通胀" },
+          ai_narrative: {
+            executive_summary: "AI 定制执行摘要内容",
+            macro_and_strategy: "AI 定制宏观研判内容",
+            model_used: "deepseek-reasoner",
+          },
+        }),
+      }),
+      env
+    );
+    expect(aiUpdateRes.status).toBe(200);
+
+    const listRes = await app.fetch(
+      new Request("http://localhost/api/lab/scenarios", {
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      }),
+      env
+    );
+    expect(listRes.status).toBe(200);
+    const listJson = (await listRes.json()) as any[];
+    expect(listJson[0].has_ai_narrative).toBe(true);
+    expect(listJson[0].client_name).toBe("Erin");
+
+    const loadedWithAiRes = await app.fetch(
+      new Request("http://localhost/api/lab/scenarios/1", {
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      }),
+      env
+    );
+    const loadedWithAi = (await loadedWithAiRes.json()) as any;
+    expect(loadedWithAi.ai_narrative.executive_summary).toBe("AI 定制执行摘要内容");
+    expect(loadedWithAi.client_info.name).toBe("Erin");
+    expect(loadedWithAi.assets).toEqual(["CSPX", "VWRA", "IB01"]);
+    expect(loadedWithAi.insurance_enabled).toBe(true);
+  });
+
+  it("saves, lists, isolates, and deletes /api/quant/advisory-cases", async () => {
+    const state = makeState();
+    const env = makeEnv(state);
+    const ownerToken = await createAccessToken({ sub: "owner-1" }, env);
+    const otherToken = await createAccessToken({ sub: "other-1" }, env);
+
+    const postRes = await app.fetch(
+      new Request("http://localhost/api/quant/advisory-cases", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: "adv_case_1",
+          savedAt: "2026-12-01T14:00:00Z",
+          clientName: "Erin",
+          formData: { clientName: "Erin", initialCapital: 50000 },
+          result: { target_envelope: { risk_label_zh: "均衡稳健型" } },
+          aiAnalysis: { analysis: "## AI 研判报告正文", model_used: "deepseek-pro" },
+          aiAnalysisByBasket: { core: { analysis: "## AI 研判报告正文", model_used: "deepseek-pro" } },
+        }),
+      }),
+      env
+    );
+    expect(postRes.status).toBe(200);
+    const postJson = (await postRes.json()) as any;
+    expect(postJson.has_ai_report).toBe(true);
+
+    const listOwner = await app.fetch(
+      new Request("http://localhost/api/quant/advisory-cases", {
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      }),
+      env
+    );
+    expect(listOwner.status).toBe(200);
+    const listOwnerJson = (await listOwner.json()) as any;
+    expect(listOwnerJson.cases).toHaveLength(1);
+    expect(listOwnerJson.cases[0].clientName).toBe("Erin");
+    expect(listOwnerJson.cases[0].aiAnalysisByBasket.core.analysis).toContain("AI 研判报告正文");
+
+    // Cross-user overwrite or delete is forbidden
+    const crossPost = await app.fetch(
+      new Request("http://localhost/api/quant/advisory-cases", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${otherToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ id: "adv_case_1", clientName: "Hijack" }),
+      }),
+      env
+    );
+    expect(crossPost.status).toBe(403);
+
+    const crossDel = await app.fetch(
+      new Request("http://localhost/api/quant/advisory-cases/adv_case_1", {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${otherToken}` },
+      }),
+      env
+    );
+    expect(crossDel.status).toBe(403);
+
+    const delOwner = await app.fetch(
+      new Request("http://localhost/api/quant/advisory-cases/adv_case_1", {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      }),
+      env
+    );
+    expect(delOwner.status).toBe(200);
+
+    const listAfterDel = await app.fetch(
+      new Request("http://localhost/api/quant/advisory-cases", {
+        headers: { Authorization: `Bearer ${ownerToken}` },
+      }),
+      env
+    );
+    expect(((await listAfterDel.json()) as any).cases).toHaveLength(0);
   });
 });

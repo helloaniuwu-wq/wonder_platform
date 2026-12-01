@@ -15,6 +15,7 @@ import {
 export type ModelPreference =
   | "deepseek-pro"
   | "deepseek-pro-thinking"
+  | "gemini-pro"
   | "gemini-deep"
   | "qwen-deep"
   | "claude-sonnet"
@@ -23,12 +24,12 @@ export type ModelPreference =
   | "auto"
   | "reasoner"
   | "deepseek"
-  | "gemini-pro"
   | "gemini";
 
 export type NormalizedModelPreference =
   | "deepseek-pro"
   | "deepseek-pro-thinking"
+  | "gemini-pro"
   | "gemini-deep"
   | "qwen-deep"
   | "claude-sonnet"
@@ -45,8 +46,9 @@ export function normalizeModelPreference(pref?: string): NormalizedModelPreferen
     case "deepseek-flash":
     case "deepseek":
       return "deepseek-flash";
-    case "gemini-deep":
     case "gemini-pro":
+      return "gemini-pro";
+    case "gemini-deep":
     case "gemini":
       return "gemini-deep";
     case "qwen-deep":
@@ -82,6 +84,7 @@ export interface LlmChatResult {
   provider: "deepseek" | "openrouter" | "fallback_rule";
   reasoning?: string;
   fallbackReason?: string;
+  routeWarning?: string;
 }
 
 export interface TacticalHoldingAdjustment {
@@ -131,6 +134,10 @@ async function consumeOpenAiResponse(
   const ctype = (res.headers.get("content-type") || "").toLowerCase();
   if (!ctype.includes("text/event-stream") || !res.body) {
     const json = (await res.json()) as any;
+    if (json?.error) {
+      const errMsg = json.error?.message || JSON.stringify(json.error).slice(0, 160);
+      throw new Error(errMsg);
+    }
     const choice = json.choices?.[0];
     return {
       text: String(choice?.message?.content || ""),
@@ -173,6 +180,10 @@ async function consumeOpenAiResponse(
       if (!payloadStr || payloadStr === "[DONE]") continue;
       try {
         const chunk = JSON.parse(payloadStr) as any;
+        if (chunk?.error) {
+          const errMsg = chunk.error?.message || JSON.stringify(chunk.error).slice(0, 160);
+          throw new Error(errMsg);
+        }
         const delta = chunk?.choices?.[0]?.delta;
         if (!delta) continue;
         const rc = delta.reasoning_content || delta.reasoning || "";
@@ -180,7 +191,10 @@ async function consumeOpenAiResponse(
         if (rc) reasoning += String(rc);
         if (ct) text += String(ct);
         if (rc || ct) emit(false);
-      } catch {
+      } catch (e: any) {
+        if (e instanceof Error && payloadStr.includes('"error"')) {
+          throw e;
+        }
         // Ignore partial or non-JSON keepalive frames
       }
     }
@@ -219,11 +233,14 @@ export async function callLlmChat(
 
   const errors: string[] = [];
 
-  // 1. 优先判定是否需要直连 OpenRouter（Gemini 3.8 Flash / Qwen 3.7 Plus / Claude Sonnet 5.5）
+  // 1. 优先判定是否需要直连 OpenRouter（Gemini Pro/Flash / Qwen 3.7 Plus / Claude Sonnet 5.5）
   const openrouterKey = (env.OPENROUTER_API_KEY || "").trim();
   const deepseekKey = (env.DEEPSEEK_API_KEY || "").trim();
   const openrouterFirst =
-    pref === "gemini-deep" || pref === "qwen-deep" || pref === "claude-sonnet";
+    pref === "gemini-pro" ||
+    pref === "gemini-deep" ||
+    pref === "qwen-deep" ||
+    pref === "claude-sonnet";
 
   const tryDeepseekDirect = async (): Promise<LlmChatResult | null> => {
     if (!deepseekKey) return null;
@@ -308,16 +325,20 @@ export async function callLlmChat(
 
   const tryOpenRouterChain = async (): Promise<LlmChatResult | null> => {
     if (!openrouterKey) return null;
+    const configuredOrDeepseek = (env.OPENROUTER_DEEPSEEK_MODEL || "").trim();
+    const deepseekOrCandidates = [
+      ...(configuredOrDeepseek ? [configuredOrDeepseek] : []),
+      "deepseek/deepseek-v4-pro-0813",
+      "deepseek/deepseek-v4-pro",
+      "deepseek/deepseek-r1-0528",
+    ];
     const candidateMap: Record<NormalizedModelPreference, string[]> = {
-      "deepseek-pro": [
-        "deepseek/deepseek-v4-pro-0813",
-        "deepseek/deepseek-v4-pro",
-        "deepseek/deepseek-r1-0528",
-      ],
-      "deepseek-pro-thinking": [
-        "deepseek/deepseek-v4-pro-0813",
-        "deepseek/deepseek-v4-pro",
-        "deepseek/deepseek-r1-0528",
+      "deepseek-pro": deepseekOrCandidates,
+      "deepseek-pro-thinking": deepseekOrCandidates,
+      "gemini-pro": [
+        "google/gemini-4-carbon",
+        "google/gemini-2.5-pro",
+        "google/gemini-3.8-flash",
       ],
       "gemini-deep": [
         "google/gemini-3.8-flash",
@@ -327,7 +348,7 @@ export async function callLlmChat(
       "qwen-deep": [
         "qwen/qwen3.7-plus",
         "qwen/qwen3.8-max-0902",
-        "qwen/qwen3-235b-a22b-thinking-2507",
+        "qwen/qwen3.7-max",
       ],
       "claude-sonnet": [
         "anthropic/claude-sonnet-5.5",
@@ -351,6 +372,7 @@ export async function callLlmChat(
       "deepseek-pro": 8192,
       "deepseek-pro-thinking": 16384,
       "qwen-deep": 16384,
+      "gemini-pro": 12288,
       "gemini-deep": 12288,
       "claude-sonnet": 8192,
       "deepseek-flash": 6144,
@@ -426,12 +448,28 @@ export async function callLlmChat(
     const orRes = await tryOpenRouterChain();
     if (orRes) return orRes;
     const dsRes = await tryDeepseekDirect();
-    if (dsRes) return dsRes;
+    if (dsRes) {
+      const reason = !openrouterKey
+        ? "未配置 OPENROUTER_API_KEY"
+        : errors[0] || "OpenRouter 上游异常";
+      return {
+        ...dsRes,
+        routeWarning: `所选模型（${pref}）需走 OpenRouter 通道，已自动降级至 DeepSeek 官方（${reason}）`,
+      };
+    }
   } else {
     const dsRes = await tryDeepseekDirect();
     if (dsRes) return dsRes;
     const orRes = await tryOpenRouterChain();
-    if (orRes) return orRes;
+    if (orRes) {
+      if (deepseekKey && errors.length > 0) {
+        return {
+          ...orRes,
+          routeWarning: `DeepSeek 直连异常，已自动切换至 OpenRouter 备用通道（${errors[0]}）`,
+        };
+      }
+      return orRes;
+    }
   }
 
   // 3. 兜底回退：若两边均未配置 Key 或网络异常，返回高精度结构化规则分析，绝不中断业务

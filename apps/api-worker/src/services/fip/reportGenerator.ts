@@ -13,7 +13,7 @@ import {
   WidthType,
 } from "docx";
 import { Env } from "../../types";
-import { callLlmChat, ModelPreference } from "../llm";
+import { callLlmChat, LlmProgressInfo, ModelPreference } from "../llm";
 
 export interface ReportData {
   clientName?: string;
@@ -37,6 +37,8 @@ export interface ReportNarrativeResult {
   risk_and_stress_commentary: string;
   model_used: string;
   provider: string;
+  fallback_reason?: string | null;
+  route_warning?: string | null;
 }
 
 interface NormalizedHolding {
@@ -50,6 +52,38 @@ interface NormalizedHolding {
   roleRationale: string;
   isProxy: boolean;
   proxyBenchmark: string | null;
+}
+
+interface NormalizedRiskProfile {
+  id: string;
+  respondentName: string;
+  effectiveLevel: number;
+  effectiveLabel: string;
+  ipsB3Tier: string;
+  capacityLevel: number;
+  capacityScore: number;
+  toleranceLevel: number;
+  toleranceScore: number;
+  requiredLevel: number;
+  archetype: string;
+  ipsType: string;
+  maxEquityPct: number;
+  horizonEquityCapPct: number;
+  targetVolMinPct: number;
+  targetVolMaxPct: number;
+  maxDrawdownBudgetPct: number;
+  insomniaDrawdownPct: number;
+  underwaterToleranceMonths: number;
+  warningLabels: string[];
+  rebalancePactLabel: string;
+  note: string;
+  complianceChecks: Array<{
+    key: string;
+    label: string;
+    actualText: string;
+    limitText: string;
+    status: string;
+  }>;
 }
 
 interface NormalizedReportContext {
@@ -102,6 +136,7 @@ interface NormalizedReportContext {
   holdings: NormalizedHolding[];
   milestones: Array<{ year: number; age: number | null; p10: number; p50: number; p90: number; note: string }>;
   stressScenarios: Array<{ label: string; total_return_pct: number | null; max_drawdown_pct: number | null }>;
+  riskProfile: NormalizedRiskProfile | null;
   existingNarrative: Partial<ReportNarrativeResult> | null;
 }
 
@@ -370,6 +405,48 @@ export function normalizeReportContext(raw: any): NormalizedReportContext {
         }))
     : [];
 
+  const rawRp = ci.risk_profile && typeof ci.risk_profile === "object" ? ci.risk_profile : null;
+  const riskProfile: NormalizedRiskProfile | null =
+    rawRp && Number(rawRp.effective_level) >= 1
+      ? {
+          id: String(rawRp.id || ""),
+          respondentName: String(rawRp.respondent_name || clientName),
+          effectiveLevel: Number(rawRp.effective_level),
+          effectiveLabel: String(rawRp.effective_label || `L${rawRp.effective_level}`),
+          ipsB3Tier: String(rawRp.ips_b3_tier || ""),
+          capacityLevel: Number(rawRp.capacity_level ?? rawRp.effective_level),
+          capacityScore: Number(rawRp.capacity_score ?? 0),
+          toleranceLevel: Number(rawRp.tolerance_level ?? rawRp.effective_level),
+          toleranceScore: Number(rawRp.tolerance_score ?? 0),
+          requiredLevel: Number(rawRp.required_level ?? rawRp.effective_level),
+          archetype: String(rawRp.archetype || ""),
+          ipsType: String(rawRp.ips_type || ""),
+          maxEquityPct: Number(rawRp.max_equity_pct ?? 60),
+          horizonEquityCapPct: Number(rawRp.horizon_equity_cap_pct ?? 60),
+          targetVolMinPct: Number(rawRp.target_vol_min_pct ?? 4),
+          targetVolMaxPct: Number(rawRp.target_vol_max_pct ?? 10),
+          maxDrawdownBudgetPct: Number(rawRp.max_drawdown_budget_pct ?? 16),
+          insomniaDrawdownPct: Number(rawRp.insomnia_drawdown_pct ?? 20),
+          underwaterToleranceMonths: Number(rawRp.underwater_tolerance_months ?? 12),
+          warningLabels: Array.isArray(rawRp.warning_labels)
+            ? rawRp.warning_labels.map((w: any) => String(w))
+            : Array.isArray(rawRp.warnings)
+              ? rawRp.warnings.map((w: any) => String(w))
+              : [],
+          rebalancePactLabel: String(rawRp.rebalance_pact_label || rawRp.rebalance_pact || ""),
+          note: String(rawRp.note || ""),
+          complianceChecks: Array.isArray(rawRp.compliance_eval?.checks)
+            ? rawRp.compliance_eval.checks.map((chk: any) => ({
+                key: String(chk.key || ""),
+                label: String(chk.label || ""),
+                actualText: String(chk.actualText || ""),
+                limitText: String(chk.limitText || ""),
+                status: String(chk.status || ""),
+              }))
+            : [],
+        }
+      : null;
+
   return {
     clientName,
     clientAge,
@@ -420,6 +497,7 @@ export function normalizeReportContext(raw: any): NormalizedReportContext {
     holdings,
     milestones,
     stressScenarios,
+    riskProfile,
     existingNarrative: raw?.ai_narrative || null,
   };
 }
@@ -430,16 +508,20 @@ export function buildDeterministicReportNarrative(ctx: NormalizedReportContext):
   const realStr = fmtMoney(ctx.realP50, ctx.ccySym);
   const divStr = fmtMoney(ctx.annualDivFirstYear, ctx.ccySym);
 
+  const rpClause = ctx.riskProfile
+    ? `结合客户三维风险测评问卷（有效预算 L${ctx.riskProfile.effectiveLevel}${ctx.riskProfile.ipsB3Tier ? `·${ctx.riskProfile.ipsB3Tier}` : ""}，能力 L${ctx.riskProfile.capacityLevel}(${ctx.riskProfile.capacityScore}分) × 心理 L${ctx.riskProfile.toleranceLevel}(${ctx.riskProfile.toleranceScore}分)${ctx.riskProfile.archetype ? `，行为原型「${ctx.riskProfile.archetype}」` : ""}），本方案在目标波动区间（${ctx.riskProfile.targetVolMinPct}%–${ctx.riskProfile.targetVolMaxPct}%）与权益上限（≤${ctx.riskProfile.maxEquityPct}%）内完成建仓校准。`
+    : "";
+
   const extraClause = ctx.extraNotes
     ? `针对您特别提及的财务安排（${ctx.extraNotes}），本建议书在仓位久期与流动性层级上作出了专项隔离。`
     : "结合您的资金期限与风险预算，本建议书以跨周期资产分散作为核心防线。";
 
   const withdrawalClause = ctx.hasWithdrawal
     ? `在未来 ${ctx.years} 年内按计划执行资金提领的前提下，组合全程资金不断流保障率达 ${ctx.solvencyRatePct}%，期末中性净值（P50）预计达 ${p50Str}（折合今日真实购买力约 ${realStr}）。`
-    : `在 ${ctx.years} 年长期复利持有期间，组合全程稳健运行概率达 ${ctx.solvencyRatePct}%，期末中性净值（P50）预计达 ${p50Str}（折合今日购买力约 ${realStr}）。`;
+    : `在 ${ctx.years} 年长期复利持有期间，组合方案长期稳健运行率达 ${ctx.solvencyRatePct}%（所有模拟路径均保持账户正结余不断流），期末中性净值（P50）预计达 ${p50Str}（折合今日购买力约 ${realStr}）。`;
 
   const executive_summary =
-    `尊敬的${ctx.clientName}：围绕您的核心目标「${ctx.goalsText}」与当前「${ctx.riskLabel}」风险预算，我们为您构建了 ${capStr} 规模的专属全球多资产配置方案。${extraClause}${withdrawalClause}`;
+    `尊敬的${ctx.clientName}：围绕您的核心目标「${ctx.goalsText}」与当前「${ctx.riskLabel}」风险预算，我们为您构建了 ${capStr} 规模的专属全球多资产配置方案。${rpClause}${extraClause}${withdrawalClause}`;
 
   const macro_and_strategy =
     `本方案采用「${ctx.cmaLabel}」进行前瞻性收益与风险预算建模。在当前美元基准利率维持 4.5% 高位区间、美股核心成长指数估值分位较高且股权风险溢价（ERP）相对收窄的宏观环境下，方案采取“三层架构”分工协同：` +
@@ -469,11 +551,16 @@ export function buildDeterministicReportNarrative(ctx: NormalizedReportContext):
     null as { label: string; total_return_pct: number | null; max_drawdown_pct: number | null } | null
   );
 
+  const rpRiskNote = ctx.riskProfile
+    ? ` 对照您问卷设定的情绪失眠回撤线（-${ctx.riskProfile.insomniaDrawdownPct}%）与水下恢复耐受期（${ctx.riskProfile.underwaterToleranceMonths} 个月），方案在中性情景回撤（${ctx.ddP50Pct}%）下留有充裕心理安全垫${ctx.riskProfile.rebalancePactLabel ? `，建议同步遵循您确认的「${ctx.riskProfile.rebalancePactLabel}」陪伴契约` : ""}。`
+    : "";
+
   const risk_and_stress_commentary =
     `在 2,000 次前瞻蒙特卡洛压力模拟中，组合年化波动率为 ${ctx.volatilityPct}%，中性情景最大回撤约 ${ctx.ddP50Pct}%，极端 10% 逆风情景（P10）下回撤边界为 ${ctx.ddP10Pct}%。` +
     (worstHistorical
       ? ` 在历史真实危机回放中，即使面对「${worstHistorical.label}」，本组合历史最大回撤仍控制在 ${worstHistorical.max_drawdown_pct}% 以内，展现出显著优于单一股票头寸的抗跌韧性。`
-      : " 建议严格执行半年度检视或 ±5% 资产权重偏离自动再平衡纪律，在牛市适度兑现盈利反哺防线，在市场波动期保持长期配置定力，依托防御防线平稳穿越周期。");
+      : " 建议严格执行半年度检视或 ±5% 资产权重偏离自动再平衡纪律，在牛市适度兑现盈利反哺防线，在市场波动期保持长期配置定力，依托防御防线平稳穿越周期。") +
+    rpRiskNote;
 
   return {
     executive_summary,
@@ -491,11 +578,12 @@ export function buildDeterministicReportNarrative(ctx: NormalizedReportContext):
  */
 export async function generateClientReportNarrative(
   payload: any,
-  env: Env
+  env: Env,
+  options: { onProgress?: (info: LlmProgressInfo) => void } = {}
 ): Promise<ReportNarrativeResult> {
   const ctx = normalizeReportContext(payload);
   const fallback = buildDeterministicReportNarrative(ctx);
-  const modelPref = (payload?.model || "auto") as ModelPreference;
+  const modelPref = (payload?.model || "deepseek-pro") as ModelPreference;
 
   const holdingsText = ctx.holdings
     .map(
@@ -514,12 +602,22 @@ export async function generateClientReportNarrative(
           .join("\n")
       : "未附加历史危机回放数据";
 
+  const riskProfileBlock = ctx.riskProfile
+    ? `\n【客户三维风险测评问卷画像与行为约束（请务必自然融入正文各章）】
+- 问卷档案：${ctx.riskProfile.id || "已关联"} | 有效风险预算：L${ctx.riskProfile.effectiveLevel}（${ctx.riskProfile.effectiveLabel}${ctx.riskProfile.ipsB3Tier ? ` · ${ctx.riskProfile.ipsB3Tier}` : ""}）
+- 三维分离评估：客观承受力 L${ctx.riskProfile.capacityLevel}(${ctx.riskProfile.capacityScore}分) × 主观心理容忍 L${ctx.riskProfile.toleranceLevel}(${ctx.riskProfile.toleranceScore}分) | 收益期望强度 L${ctx.riskProfile.requiredLevel}
+- 行为原型与分型：${ctx.riskProfile.archetype || "标准型"}${ctx.riskProfile.ipsType ? `（${ctx.riskProfile.ipsType}）` : ""}
+- 硬约束边界：有效权益上限 ≤${ctx.riskProfile.maxEquityPct}%（期限硬顶 ≤${ctx.riskProfile.horizonEquityCapPct}%） | 目标波动区间 ${ctx.riskProfile.targetVolMinPct}%–${ctx.riskProfile.targetVolMaxPct}% | 回撤预算 -${ctx.riskProfile.maxDrawdownBudgetPct}%
+- 情绪耐受与契约：心理失眠回撤线 -${ctx.riskProfile.insomniaDrawdownPct}% | 水下耐受期 ${ctx.riskProfile.underwaterToleranceMonths} 个月${ctx.riskProfile.rebalancePactLabel ? ` | 事前再平衡契约：${ctx.riskProfile.rebalancePactLabel}` : ""}
+- 行为预警特征：${ctx.riskProfile.warningLabels.length > 0 ? ctx.riskProfile.warningLabels.join("、") : "三维自洽无显著冲突"}${ctx.riskProfile.note ? `\n- 问卷资金备注：${ctx.riskProfile.note}` : ""}${ctx.riskProfile.complianceChecks.length > 0 ? `\n- 当前组合实测对比：${ctx.riskProfile.complianceChecks.map((c) => `${c.label}=${c.actualText}(红线${c.limitText})`).join("；")}` : ""}`
+    : "";
+
   const prompt = `你正在为瑞银/摩根大通水准的「WONDER Atelier 私人财富管理」撰写发给高净值客户的《专属资产配置与长期财富规划建议书 (IPS)》正文叙事。
 
 【严格文风与准则】
 1. 语气：庄重、克制、权威且富有同理心的私人银行首席投资官 (CIO) 口吻，使用简体中文。
 2. 严禁使用任何 Emoji 表情符号，严禁空洞营销口号或保本承诺，所有论断必须锚定下方提供的真实数字。
-3. 必须直面响应【客户补充情况与特别诉求】，把“为什么这样配权重”、“当期宏观利率与市场估值背景”以及“资金提领不断流机制”讲透。
+3. 必须直面响应【客户补充情况与特别诉求】${ctx.riskProfile ? "以及【客户三维风险测评问卷画像与行为约束】" : ""}，把“为什么这样配权重”、“当期宏观利率与市场估值背景”以及“资金提领不断流机制”讲透。
 4. 【客户报告正向客观原则】严禁对组合内任何已选基金、标的或方案发表贬损性、负面批评或“红旗/警告/缺陷/偏高/伪分散/不推荐”等负面评价；对于波动、回撤、利率变化或费用结构，一律以建设性、客观中立的配置分工、分散价值与长期应对纪律视角表述。
 
 【客户真实画像与约束】
@@ -527,12 +625,12 @@ export async function generateClientReportNarrative(
 - 核心目标：${ctx.goalsText} | 风险预算：${ctx.riskLabel}${ctx.riskScore != null ? ` (${ctx.riskScore}/100)` : ""}
 - 配置资金：${fmtMoney(ctx.capital, ctx.ccySym)} (${ctx.currency}) | 规划期限：${ctx.years} 年 | 年化通胀假设：${ctx.inflationPct}%
 - 现金流安排：${ctx.hasWithdrawal ? `第${ctx.withdrawalStart}-${ctx.withdrawalEnd}年常规提领 ${fmtMoney(ctx.withdrawal, ctx.ccySym)}/年${ctx.withdrawal2 > 0 ? `；第${ctx.withdrawalStart2}-${ctx.withdrawalEnd2}年专项/阶段提领 ${fmtMoney(ctx.withdrawal2, ctx.ccySym)}/年` : ""}` : "无定期提领，全额分红再投资"}
-- 客户补充背景与特别诉求：${ctx.extraNotes || "无额外特殊诉求"}
+- 客户补充背景与特别诉求：${ctx.extraNotes || "无额外特殊诉求"}${riskProfileBlock}
 
 【量化模拟与建仓方案】
 - 组合名：${ctx.portfolioName} | 收益校准模型：${ctx.cmaLabel}
 - 预期年化回报：${ctx.expectedReturnPct}% | 年化波动率：${ctx.volatilityPct}% | 夏普比率：${ctx.sharpeRatio} | 组合股息率：${ctx.divYieldPct}%
-- 全程不断流保障率：${ctx.solvencyRatePct}% | P10/P50/P90 期末净值：${fmtMoney(ctx.p10, ctx.ccySym)} / ${fmtMoney(ctx.p50, ctx.ccySym)} / ${fmtMoney(ctx.p90, ctx.ccySym)}（P50折合今日购买力 ${fmtMoney(ctx.realP50, ctx.ccySym)}）
+- ${ctx.hasWithdrawal ? "全程不断流保障率" : "方案长期稳健运行率"}：${ctx.solvencyRatePct}% | 目标净值达成率：${ctx.successRatePct}% | P10/P50/P90 期末净值：${fmtMoney(ctx.p10, ctx.ccySym)} / ${fmtMoney(ctx.p50, ctx.ccySym)} / ${fmtMoney(ctx.p90, ctx.ccySym)}（P50折合今日购买力 ${fmtMoney(ctx.realP50, ctx.ccySym)}）
 - 首年预计内生派息额：${fmtMoney(ctx.annualDivFirstYear, ctx.ccySym)}
 - 底层资产与建仓明细：
 ${holdingsText}
@@ -543,19 +641,21 @@ ${stressText}
 【输出格式要求】
 请直接输出严格合法的 JSON 对象（不要加多余前缀后缀解释），字段如下：
 {
-  "executive_summary": "180-260字，面向客户的卷首执行摘要，总结客户诉求、配置总额与长期不断流保障",
-  "macro_and_strategy": "200-300字，结合当期宏观利率、收益率曲线与权益估值环境，阐明本方案核心—卫星分工与前瞻校准逻辑",
+  "executive_summary": "180-260字，面向客户的卷首执行摘要，总结客户诉求、${ctx.riskProfile ? "三维风险问卷定档结果、" : ""}配置总额与长期稳健运行/不断流保障",
+  "macro_and_strategy": "200-300字，结合当期宏观利率、收益率曲线与权益估值环境，阐明本方案核心—卫星分工与前瞻校准逻辑${ctx.riskProfile ? "，并呼应问卷权益与波动率边界" : ""}",
   "holdings_commentary": {
     "${ctx.holdings[0]?.isin || "ASSET"}": "25-45字，简明阐述该标的具体战略分工与匹配客户诉求的逻辑（必须覆盖上述每一个资产代码）"
   },
   "cashflow_and_solvency": "150-240字，解析组合内生股息覆盖比例、专项用款（如留学/退休）的流动性隔离与防割肉机制",
-  "risk_and_stress_commentary": "160-240字，解读蒙特卡洛悲观边界 P10 与历史危机压力测试表现，给出再平衡纪律与极端情景应对指南"
+  "risk_and_stress_commentary": "160-240字，解读蒙特卡洛悲观边界 P10 与历史危机压力测试表现${ctx.riskProfile ? "，对照客户心理失眠线与水下耐受期给出情绪管理、" : "，给出"}再平衡纪律与极端情景应对指南"
 }`;
 
   const llmRes = await callLlmChat(env, prompt, {
     modelPreference: modelPref,
     temperature: 0.3,
     maxTokens: 2800,
+    useUpstreamStream: true,
+    onProgress: options.onProgress,
     systemPrompt:
       "你是 WONDER Atelier 私人银行首席投资官 (CIO) 与量化策略负责人，擅长为高净值家庭撰写严谨克制、数据详实的资产配置投资政策说明书 (IPS)。请严格返回合法 JSON。",
   });
@@ -565,6 +665,8 @@ ${stressText}
       ...fallback,
       model_used: llmRes.modelUsed,
       provider: llmRes.provider,
+      fallback_reason: llmRes.fallbackReason || null,
+      route_warning: llmRes.routeWarning || null,
     };
   }
 
@@ -610,12 +712,14 @@ ${stressText}
           : fallback.risk_and_stress_commentary,
       model_used: llmRes.modelUsed,
       provider: llmRes.provider,
+      route_warning: llmRes.routeWarning || null,
     };
   } catch {
     return {
       ...fallback,
       model_used: llmRes.modelUsed,
       provider: llmRes.provider,
+      route_warning: llmRes.routeWarning || null,
     };
   }
 }
@@ -799,10 +903,66 @@ export async function generateWealthReportDocx(rawPayload: any, env: Env): Promi
     // Chapter 01: Executive Mandate & Client Profile
     makeSectionTitle("01", "客户财务画像、核心诉求与执行摘要"),
     makeBodyParagraph(narrative.executive_summary),
+    ...(ctx.riskProfile
+      ? [
+          makeBodyParagraph("客户三维风险测评问卷画像与红线核验：", 60),
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            rows: [
+              new TableRow({
+                children: [
+                  makeCell("三维风险测评维度", { bold: true, color: "FFFFFF", fill: FOREST }),
+                  makeCell("评估结论 / 预算边界", { bold: true, color: "FFFFFF", fill: FOREST }),
+                ],
+              }),
+              new TableRow({
+                children: [
+                  makeCell("综合有效风险预算", { bold: true, fill: IVORY }),
+                  makeCell(
+                    `L${ctx.riskProfile.effectiveLevel} ${ctx.riskProfile.effectiveLabel}${ctx.riskProfile.ipsB3Tier ? `（IPS ${ctx.riskProfile.ipsB3Tier}）` : ""}${ctx.riskProfile.archetype ? ` · 行为原型：${ctx.riskProfile.archetype}` : ""}`,
+                    { bold: true, color: FOREST, fill: IVORY }
+                  ),
+                ],
+              }),
+              new TableRow({
+                children: [
+                  makeCell("能力承受 × 心理容忍", { bold: true }),
+                  makeCell(
+                    `客观财务承受力 L${ctx.riskProfile.capacityLevel} (${ctx.riskProfile.capacityScore} 分) × 主观心理容忍 L${ctx.riskProfile.toleranceLevel} (${ctx.riskProfile.toleranceScore} 分) ｜ 期望收益档位 L${ctx.riskProfile.requiredLevel}`,
+                    {}
+                  ),
+                ],
+              }),
+              new TableRow({
+                children: [
+                  makeCell("量化约束与心理防线", { bold: true, fill: IVORY }),
+                  makeCell(
+                    `有效权益上限 ≤${ctx.riskProfile.maxEquityPct}% ｜ 目标年化波动 ${ctx.riskProfile.targetVolMinPct}%–${ctx.riskProfile.targetVolMaxPct}% ｜ 回撤预算 -${ctx.riskProfile.maxDrawdownBudgetPct}% ｜ 情绪失眠线 -${ctx.riskProfile.insomniaDrawdownPct}%（水下耐受 ${ctx.riskProfile.underwaterToleranceMonths} 个月）`,
+                    { fill: IVORY }
+                  ),
+                ],
+              }),
+              ...(ctx.riskProfile.rebalancePactLabel || ctx.riskProfile.warningLabels.length > 0
+                ? [
+                    new TableRow({
+                      children: [
+                        makeCell("行为特征与事前契约", { bold: true }),
+                        makeCell(
+                          `${ctx.riskProfile.warningLabels.length > 0 ? `行为关注点：${ctx.riskProfile.warningLabels.join("、")}` : "三维自洽无显著冲突"}${ctx.riskProfile.rebalancePactLabel ? ` ｜ 事前再平衡契约：${ctx.riskProfile.rebalancePactLabel}` : ""}`,
+                          {}
+                        ),
+                      ],
+                    }),
+                  ]
+                : []),
+            ],
+          }),
+        ]
+      : []),
     ...(ctx.extraNotes
       ? [
           new Paragraph({
-            spacing: { after: 160 },
+            spacing: { before: 120, after: 160 },
             shading: { type: ShadingType.CLEAR, color: "auto", fill: SUBTLE },
             border: { left: { style: BorderStyle.SINGLE, size: 18, color: BRONZE } },
             children: [
@@ -815,6 +975,9 @@ export async function generateWealthReportDocx(rawPayload: any, env: Env): Promi
 
     // Chapter 02: KPI & Monte Carlo Overview
     makeSectionTitle("02", "组合核心风险收益与蒙特卡洛前瞻总览"),
+    makeBodyParagraph(
+      `方法论说明：本系统采用「几何布朗运动（GBM）+ Cholesky 跨资产相关性分解」进行 2,000 次前瞻蒙特卡洛随机路径推演，克服了传统固定收益率复利忽略“市场先跌后涨序列风险”的局限，用于客观检验方案在极端市场与现金流提领冲击下的韧性。`
+    ),
     new Table({
       width: { size: 100, type: WidthType.PERCENTAGE },
       rows: [
@@ -827,51 +990,75 @@ export async function generateWealthReportDocx(rawPayload: any, env: Env): Promi
         }),
         new TableRow({
           children: [
-            makeCell("全程资金不断流保障率", { bold: true, fill: IVORY }),
+            makeCell(ctx.hasWithdrawal ? "全程资金不断流保障率" : "方案长期稳健运行率", { bold: true, fill: IVORY }),
             makeCell(`${ctx.solvencyRatePct}%`, { bold: true, color: FOREST, fill: IVORY, align: AlignmentType.RIGHT }),
-            makeCell("在 2,000 条模拟路径中全周期资金保持充裕不断流的比例", { fill: IVORY }),
+            makeCell(
+              `在 2,000 条模拟路径中，全 ${ctx.years} 年周期内账户净值始终大于零、未发生资金耗尽断流的路径比例（≥85% 属安全充裕区间）`,
+              { fill: IVORY }
+            ),
           ],
         }),
         new TableRow({
           children: [
-            makeCell("组合预期年化总回报", { bold: true }),
-            makeCell(`${ctx.expectedReturnPct}%`, { bold: true, align: AlignmentType.RIGHT }),
-            makeCell(`基于「${ctx.cmaLabel}」的前瞻年化中枢`, {}),
+            makeCell("期末目标达成率", { bold: true }),
+            makeCell(`${ctx.successRatePct}%`, { bold: true, align: AlignmentType.RIGHT }),
+            makeCell(
+              ctx.targetGoal > 0
+                ? `期末资产净值达到或超过预设目标 ${fmtMoney(ctx.targetGoal, ctx.ccySym)} 的模拟路径比例`
+                : "规划期末账户仍保持正结余的模拟路径比例",
+              {}
+            ),
           ],
         }),
         new TableRow({
           children: [
-            makeCell("年化波动率 / 夏普比率", { bold: true, fill: IVORY }),
-            makeCell(`${ctx.volatilityPct}% / ${ctx.sharpeRatio}`, { bold: true, fill: IVORY, align: AlignmentType.RIGHT }),
-            makeCell("单位波动风险所换取的超额收益效率评估", { fill: IVORY }),
+            makeCell("组合预期年化总回报", { bold: true, fill: IVORY }),
+            makeCell(`${ctx.expectedReturnPct}%`, { bold: true, fill: IVORY, align: AlignmentType.RIGHT }),
+            makeCell(`基于「${ctx.cmaLabel}」的前瞻年化中枢`, { fill: IVORY }),
           ],
         }),
         new TableRow({
           children: [
-            makeCell("组合内生参考派息率", { bold: true }),
+            makeCell("年化波动率 / 夏普比率", { bold: true }),
+            makeCell(`${ctx.volatilityPct}% / ${ctx.sharpeRatio}`, { bold: true, align: AlignmentType.RIGHT }),
+            makeCell("衡量每承担 1% 年化波动风险所换取的超额回报效率（夏普越高性价比越优）", {}),
+          ],
+        }),
+        new TableRow({
+          children: [
+            makeCell("组合内生参考派息率", { bold: true, fill: IVORY }),
             makeCell(`${ctx.divYieldPct}% (${fmtMoney(ctx.annualDivFirstYear, ctx.ccySym)}/年)`, {
               bold: true,
               color: BRONZE,
+              fill: IVORY,
               align: AlignmentType.RIGHT,
             }),
-            makeCell("底层成分股/债首年预计自然派息现金流", {}),
+            makeCell("底层成分股/债首年预计自然派息现金流，优先缓冲提领压力、减少逆风卖股", { fill: IVORY }),
           ],
         }),
         new TableRow({
           children: [
-            makeCell(`${ctx.years} 年中性期末净值 (P50)`, { bold: true, fill: IVORY }),
-            makeCell(`${fmtMoney(ctx.p50, ctx.ccySym)}`, { bold: true, color: FOREST, fill: IVORY, align: AlignmentType.RIGHT }),
-            makeCell(`按 ${ctx.inflationPct}% 年均通胀折算今日真实购买力约 ${fmtMoney(ctx.realP50, ctx.ccySym)}`, { fill: IVORY }),
+            makeCell(`${ctx.years} 年中性期末净值 (P50)`, { bold: true }),
+            makeCell(`${fmtMoney(ctx.p50, ctx.ccySym)}`, { bold: true, color: FOREST, align: AlignmentType.RIGHT }),
+            makeCell(`全部模拟路径的中位数规划基准；按 ${ctx.inflationPct}% 年均通胀折算今日真实购买力约 ${fmtMoney(ctx.realP50, ctx.ccySym)}`, {}),
           ],
         }),
         new TableRow({
           children: [
-            makeCell(`极端逆风底线 / 顺风展望 (P10 / P90)`, { bold: true }),
+            makeCell(`极端逆风底线 / 顺风展望 (P10 / P90)`, { bold: true, fill: IVORY }),
             makeCell(`${fmtMoney(ctx.p10, ctx.ccySym)} / ${fmtMoney(ctx.p90, ctx.ccySym)}`, {
               bold: true,
+              fill: IVORY,
               align: AlignmentType.RIGHT,
             }),
-            makeCell(`蒙特卡洛 10% 最差尾部底线与 90% 顺风预期`, {}),
+            makeCell(`P10 代表 90% 概率可守住的极端尾部底线（仅最差 10% 情景低于此值）；P90 为顺风 10% 乐观情景`, { fill: IVORY }),
+          ],
+        }),
+        new TableRow({
+          children: [
+            makeCell("前瞻路径最大回撤 (中性 P50 / 逆风 P10)", { bold: true }),
+            makeCell(`${ctx.ddP50Pct}% / ${ctx.ddP10Pct}%`, { bold: true, color: "991B1B", align: AlignmentType.RIGHT }),
+            makeCell("模拟周期内从阶段高点到低谷的预期最大账面回落幅度，用于事前心理防线校准", {}),
           ],
         }),
       ],

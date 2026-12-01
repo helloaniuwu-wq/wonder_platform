@@ -749,8 +749,109 @@ fipRouter.post("/lab/analyze", async (c) => {
 fipRouter.post("/lab/report-narrative", async (c) => {
   await requireUser(c);
   const body = await c.req.json<any>().catch(() => ({}));
-  const narrative = await generateClientReportNarrative(body, c.env);
-  return c.json(narrative);
+  const wantStream =
+    body?.stream === true ||
+    (c.req.header("accept") || "").toLowerCase().includes("text/event-stream");
+
+  if (!wantStream) {
+    const narrative = await generateClientReportNarrative(body, c.env);
+    return c.json(narrative);
+  }
+
+  const encoder = new TextEncoder();
+  const startedAt = Date.now();
+  let latestProgress = {
+    stage: "connecting" as "connecting" | "thinking" | "writing",
+    model: String(body?.model || "deepseek-pro"),
+    reasoning_chars: 0,
+    content_chars: 0,
+  };
+
+  const { readable, writable } = new TransformStream<Uint8Array, Uint8Array>();
+  const writer = writable.getWriter();
+  let closed = false;
+  let heartbeatTimer: ReturnType<typeof setTimeout> | null = null;
+  let writeChain = Promise.resolve();
+
+  const enqueueChunk = (chunkStr: string) => {
+    if (closed) return;
+    writeChain = writeChain
+      .then(async () => {
+        if (!closed) {
+          await writer.write(encoder.encode(chunkStr));
+        }
+      })
+      .catch(() => {
+        closed = true;
+      });
+  };
+
+  const sendEvent = (eventName: string, dataObj: unknown) => {
+    enqueueChunk(`event: ${eventName}\ndata: ${JSON.stringify(dataObj)}\n\n`);
+  };
+
+  const scheduleHeartbeat = () => {
+    if (closed) return;
+    heartbeatTimer = setTimeout(() => {
+      if (closed) return;
+      sendEvent("progress", {
+        elapsed: Math.round((Date.now() - startedAt) / 1000),
+        ...latestProgress,
+      });
+      scheduleHeartbeat();
+    }, 2000);
+  };
+
+  enqueueChunk(": ok\n\n");
+  sendEvent("progress", { elapsed: 0, ...latestProgress });
+  scheduleHeartbeat();
+
+  const pumpPromise = (async () => {
+    try {
+      const narrative = await generateClientReportNarrative(body, c.env, {
+        onProgress: (info) => {
+          latestProgress = {
+            stage: info.stage,
+            model: info.model,
+            reasoning_chars: info.reasoningChars,
+            content_chars: info.contentChars,
+          };
+          sendEvent("progress", {
+            elapsed: Math.round((Date.now() - startedAt) / 1000),
+            ...latestProgress,
+          });
+        },
+      });
+      sendEvent("result", narrative);
+    } catch (err: any) {
+      sendEvent("error", { detail: err?.message || "AI 建议书叙事生成失败，请稍后重试" });
+    } finally {
+      if (heartbeatTimer) {
+        clearTimeout(heartbeatTimer);
+        heartbeatTimer = null;
+      }
+      await writeChain.catch(() => {});
+      if (!closed) {
+        closed = true;
+        try {
+          await writer.close();
+        } catch {
+          // ignore
+        }
+      }
+    }
+  })();
+
+  try {
+    c.executionCtx?.waitUntil(pumpPromise);
+  } catch {
+    // Unit test environment without ExecutionContext
+  }
+
+  return c.body(readable, 200, {
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "no-cache, no-transform",
+  });
 });
 
 fipRouter.post("/lab/generate-report", async (c) => {
@@ -772,21 +873,38 @@ fipRouter.get("/lab/scenarios", async (c) => {
   const stmt =
     user.role === "admin"
       ? c.env.DB.prepare(
-          "SELECT id, name, created_at, assets_json, weights_json, summary_json, user_id FROM lab_scenarios ORDER BY created_at DESC"
+          "SELECT id, name, created_at, assets_json, weights_json, settings_json, summary_json, user_id FROM lab_scenarios ORDER BY created_at DESC"
         )
       : c.env.DB.prepare(
-          "SELECT id, name, created_at, assets_json, weights_json, summary_json, user_id FROM lab_scenarios WHERE user_id = ? ORDER BY created_at DESC"
+          "SELECT id, name, created_at, assets_json, weights_json, settings_json, summary_json, user_id FROM lab_scenarios WHERE user_id = ? ORDER BY created_at DESC"
         ).bind(user.id);
   const { results } = await stmt.all<any>();
   return c.json(
-    (results || []).map((s) => ({
-      id: s.id,
-      name: s.name,
-      created_at: s.created_at,
-      assets: JSON.parse(s.assets_json || "[]"),
-      weights: JSON.parse(s.weights_json || "{}"),
-      summary: JSON.parse(s.summary_json || "{}"),
-    }))
+    (results || []).map((s) => {
+      let settings: Record<string, any> = {};
+      try {
+        settings = JSON.parse(s.settings_json || "{}") || {};
+      } catch {
+        settings = {};
+      }
+      const aiNar = settings?._ai_narrative;
+      const hasAiNarrative = Boolean(
+        aiNar &&
+          typeof aiNar === "object" &&
+          (aiNar.executive_summary || aiNar.macro_and_strategy)
+      );
+      const clientInfo = settings?._client_info;
+      return {
+        id: s.id,
+        name: s.name,
+        created_at: s.created_at,
+        assets: JSON.parse(s.assets_json || "[]"),
+        weights: JSON.parse(s.weights_json || "{}"),
+        summary: JSON.parse(s.summary_json || "{}"),
+        has_ai_narrative: hasAiNarrative,
+        client_name: clientInfo?.name || clientInfo?.client_name || null,
+      };
+    })
   );
 });
 
@@ -814,6 +932,9 @@ function mergeScenarioSettings(body: any, existingSettings: Record<string, any> 
   if (body.days_back !== undefined) merged._days_back = Number(body.days_back || 1825);
   if (body.max_weight !== undefined) merged._max_weight = Number(body.max_weight || 0.35);
   if (body.lab_mode !== undefined) merged._lab_mode = String(body.lab_mode || "custom");
+  if (body.client_info !== undefined) merged._client_info = body.client_info ?? null;
+  if (body.ai_narrative !== undefined) merged._ai_narrative = body.ai_narrative ?? null;
+  if (body.stress_test !== undefined) merged._stress_test = body.stress_test ?? null;
   return merged;
 }
 
@@ -857,6 +978,9 @@ fipRouter.get("/lab/scenarios/:id", async (c) => {
     days_back: settingsRaw._days_back ?? null,
     max_weight: settingsRaw._max_weight ?? null,
     lab_mode: settingsRaw._lab_mode ?? null,
+    client_info: settingsRaw._client_info ?? null,
+    ai_narrative: settingsRaw._ai_narrative ?? null,
+    stress_test: settingsRaw._stress_test ?? null,
   });
 });
 
@@ -899,7 +1023,10 @@ fipRouter.put("/lab/scenarios/:id", async (c) => {
     body.base_currency !== undefined ||
     body.days_back !== undefined ||
     body.max_weight !== undefined ||
-    body.lab_mode !== undefined;
+    body.lab_mode !== undefined ||
+    body.client_info !== undefined ||
+    body.ai_narrative !== undefined ||
+    body.stress_test !== undefined;
 
   if (hasSettingsFields) {
     let existingSettings: Record<string, any> = {};

@@ -141,43 +141,60 @@ const AdvisoryView = ({
   const { lang } = useLang();
   const isEn = lang === 'en';
 
-  const [step, setStep] = useState(1); // 1 = Profile Intake, 2 = Recommendations
-  const [clientName, setClientName] = useState('');
-  const [age, setAge] = useState('42');
-  const [horizonYears, setHorizonYears] = useState(10);
-  const [initialCapital, setInitialCapital] = useState(500000);
-  const [currency, setCurrency] = useState('USD');
-  const [primaryGoal, setPrimaryGoal] = useState('balanced');
-  const [productScope, setProductScope] = useState('all');
-  const [targetYieldPct, setTargetYieldPct] = useState('');
-  const [annualWithdrawal, setAnnualWithdrawal] = useState('');
-  const [principalGrowthPriority, setPrincipalGrowthPriority] = useState('auto');
-  const [ilpPlanned, setIlpPlanned] = useState(false);
-  const [extraNotes, setExtraNotes] = useState('');
+  const sessionDraft = useMemo(() => {
+    try {
+      const raw = sessionStorage.getItem('ww_advisory_working_session');
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }, []);
 
-  const [answers, setAnswers] = useState({
+  const [step, setStep] = useState(() => (sessionDraft?.result ? sessionDraft.step || 2 : sessionDraft?.step || 1)); // 1 = Profile Intake, 2 = Recommendations
+  const [clientName, setClientName] = useState(() => sessionDraft?.formData?.clientName ?? '');
+  const [age, setAge] = useState(() => sessionDraft?.formData?.age ?? '42');
+  const [horizonYears, setHorizonYears] = useState(() => sessionDraft?.formData?.horizonYears ?? 10);
+  const [initialCapital, setInitialCapital] = useState(() => sessionDraft?.formData?.initialCapital ?? 500000);
+  const [currency, setCurrency] = useState(() => sessionDraft?.formData?.currency ?? 'USD');
+  const [primaryGoal, setPrimaryGoal] = useState(() => sessionDraft?.formData?.primaryGoal ?? 'balanced');
+  const [productScope, setProductScope] = useState(() => sessionDraft?.formData?.productScope ?? 'all');
+  const [targetYieldPct, setTargetYieldPct] = useState(() => sessionDraft?.formData?.targetYieldPct ?? '');
+  const [annualWithdrawal, setAnnualWithdrawal] = useState(() => sessionDraft?.formData?.annualWithdrawal ?? '');
+  const [principalGrowthPriority, setPrincipalGrowthPriority] = useState(() => sessionDraft?.formData?.principalGrowthPriority ?? 'auto');
+  const [ilpPlanned, setIlpPlanned] = useState(() => Boolean(sessionDraft?.formData?.ilpPlanned));
+  const [extraNotes, setExtraNotes] = useState(() => sessionDraft?.formData?.extraNotes ?? '');
+
+  const [answers, setAnswers] = useState(() => sessionDraft?.formData?.answers ?? {
     drawdown: 64,
     experience: 66,
     liquidity: 70,
     cushion: 48,
   });
-  const [manualRiskTier, setManualRiskTier] = useState('auto');
+  const [manualRiskTier, setManualRiskTier] = useState(() => sessionDraft?.formData?.manualRiskTier ?? 'auto');
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [result, setResult] = useState(null);
+  const [result, setResult] = useState(() => sessionDraft?.result ?? null);
 
-  // ── AI 归因分析状态 ────────────────────────────────────────────────────────
+  // ── AI 归因分析状态（按推荐篮子分别缓存，避免切换篮子或返回页面丢失） ─────
   const [aiModel, setAiModel] = useState('deepseek-pro');
   const [aiLoading, setAiLoading] = useState(false);
   const [aiProgress, setAiProgress] = useState(null);
   const [aiError, setAiError] = useState('');
-  const [aiAnalysis, setAiAnalysis] = useState(null);
-  const [selectedBasketIndex, setSelectedBasketIndex] = useState(0);
+  const [selectedBasketIndex, setSelectedBasketIndex] = useState(() => sessionDraft?.selectedBasketIndex ?? 0);
+  const [aiAnalysisByBasket, setAiAnalysisByBasket] = useState(() => {
+    if (sessionDraft?.aiAnalysisByBasket && typeof sessionDraft.aiAnalysisByBasket === 'object') {
+      return sessionDraft.aiAnalysisByBasket;
+    }
+    if (sessionDraft?.aiAnalysis) {
+      return { core: sessionDraft.aiAnalysis };
+    }
+    return {};
+  });
   const [copied, setCopied] = useState(false);
   const [tacticalAppliedSuccess, setTacticalAppliedSuccess] = useState(false);
 
-  // ── 方案留存与调取历史（localStorage） ────────────────────────────────────
+  // ── 方案留存与调取历史（localStorage + D1 云端同步） ───────────────────────
   const [savedProfiles, setSavedProfiles] = useState(() => {
     try {
       const raw = localStorage.getItem('ww_advisory_saved_profiles');
@@ -188,9 +205,105 @@ const AdvisoryView = ({
   });
   const [savedDrawerOpen, setSavedDrawerOpen] = useState(false);
   const [saveSuccess, setSaveSuccess] = useState(false);
-  const [activeSavedId, setActiveSavedId] = useState(null);
+  const [aiSavedNotice, setAiSavedNotice] = useState('');
+  const [activeSavedId, setActiveSavedId] = useState(() => sessionDraft?.activeSavedId ?? null);
   const [riskPickerOpen, setRiskPickerOpen] = useState(false);
-  const [syncedRiskSummary, setSyncedRiskSummary] = useState(null);
+  const [syncedRiskSummary, setSyncedRiskSummary] = useState(() => sessionDraft?.syncedRiskSummary ?? null);
+
+  const currentBasket = (result?.custom_fund_baskets || [])[selectedBasketIndex] || result?.custom_fund_baskets?.[0] || null;
+  const currentBasketKey = currentBasket?.key || String(selectedBasketIndex);
+  const aiAnalysis = aiAnalysisByBasket[currentBasketKey] || null;
+
+  useEffect(() => {
+    try {
+      const snapshot = {
+        step,
+        activeSavedId,
+        selectedBasketIndex,
+        syncedRiskSummary,
+        formData: {
+          clientName,
+          age,
+          horizonYears,
+          initialCapital,
+          currency,
+          primaryGoal,
+          productScope,
+          targetYieldPct,
+          annualWithdrawal,
+          principalGrowthPriority,
+          ilpPlanned,
+          answers,
+          manualRiskTier,
+          extraNotes,
+        },
+        result,
+        aiAnalysisByBasket,
+      };
+      sessionStorage.setItem('ww_advisory_working_session', JSON.stringify(snapshot));
+    } catch {
+      // ignore sessionStorage quota errors
+    }
+  }, [
+    step,
+    activeSavedId,
+    selectedBasketIndex,
+    syncedRiskSummary,
+    clientName,
+    age,
+    horizonYears,
+    initialCapital,
+    currency,
+    primaryGoal,
+    productScope,
+    targetYieldPct,
+    annualWithdrawal,
+    principalGrowthPriority,
+    ilpPlanned,
+    answers,
+    manualRiskTier,
+    extraNotes,
+    result,
+    aiAnalysisByBasket,
+  ]);
+
+  useEffect(() => {
+    if (!currentUser) return;
+    let cancelled = false;
+    fetch('/api/quant/advisory-cases', { headers: authHeaders() })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (cancelled || !data || !Array.isArray(data.cases)) return;
+        setSavedProfiles((prev) => {
+          const mergedMap = new Map();
+          prev.forEach((item) => {
+            if (item?.id) mergedMap.set(item.id, item);
+          });
+          data.cases.forEach((remote) => {
+            if (!remote?.id) return;
+            const local = mergedMap.get(remote.id);
+            const remoteTs = Date.parse(remote.savedAt || 0) || 0;
+            const localTs = Date.parse(local?.savedAt || 0) || 0;
+            if (!local || remoteTs >= localTs) {
+              mergedMap.set(remote.id, remote);
+            }
+          });
+          const merged = Array.from(mergedMap.values())
+            .sort((a, b) => (Date.parse(b.savedAt || 0) || 0) - (Date.parse(a.savedAt || 0) || 0))
+            .slice(0, 40);
+          try {
+            localStorage.setItem('ww_advisory_saved_profiles', JSON.stringify(merged));
+          } catch {
+            // ignore storage errors
+          }
+          return merged;
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUser]);
 
   const applyImportedRiskProfile = React.useCallback((profileOrJson) => {
     const mapped = mapRiskProfileToAdvisoryForm(profileOrJson);
@@ -306,7 +419,8 @@ const AdvisoryView = ({
         throw new Error(json.detail || json.error || `HTTP ${res.status}`);
       }
       setResult(json);
-      setAiAnalysis(null);
+      setAiAnalysisByBasket({});
+      setAiSavedNotice('');
       setSelectedBasketIndex(0);
       setStep(2);
       if (onActiveClientChange) {
@@ -322,9 +436,15 @@ const AdvisoryView = ({
     }
   };
 
-  const handleSaveProfile = () => {
+  const persistAdvisoryProfile = ({
+    nextResult = result,
+    nextAiByBasket = aiAnalysisByBasket,
+    nextBasketKey = currentBasketKey,
+    silent = false,
+  } = {}) => {
     const nameToSave = clientName.trim() || `${isEn ? 'Scenario' : '客户配置方案'}-${new Date().toLocaleDateString()}`;
     const recordId = activeSavedId || `adv_${Date.now()}`;
+    const primaryAi = nextAiByBasket?.[nextBasketKey] || Object.values(nextAiByBasket || {})[0] || null;
     const record = {
       id: recordId,
       savedAt: new Date().toISOString(),
@@ -345,16 +465,68 @@ const AdvisoryView = ({
         manualRiskTier,
         extraNotes,
       },
-      result,
-      aiAnalysis,
+      result: nextResult,
+      aiAnalysis: primaryAi,
+      aiAnalysisByBasket: nextAiByBasket,
     };
-    const list = savedProfiles.filter((x) => x.id !== recordId);
-    const updated = [record, ...list].slice(0, 30);
-    localStorage.setItem('ww_advisory_saved_profiles', JSON.stringify(updated));
-    setSavedProfiles(updated);
+
+    setSavedProfiles((prev) => {
+      const list = prev.filter((x) => x.id !== recordId);
+      const updated = [record, ...list].slice(0, 40);
+      try {
+        localStorage.setItem('ww_advisory_saved_profiles', JSON.stringify(updated));
+      } catch {
+        // ignore storage errors
+      }
+      return updated;
+    });
     setActiveSavedId(recordId);
-    setSaveSuccess(true);
-    setTimeout(() => setSaveSuccess(false), 2200);
+
+    if (currentUser) {
+      fetch('/api/quant/advisory-cases', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders() },
+        body: JSON.stringify(record),
+      }).catch(() => {});
+    }
+
+    if (!silent) {
+      setSaveSuccess(true);
+      setTimeout(() => setSaveSuccess(false), 2200);
+    }
+    return record;
+  };
+
+  const handleSaveProfile = () => {
+    persistAdvisoryProfile();
+  };
+
+  const handleResetAdvisorySession = () => {
+    setStep(1);
+    setClientName('');
+    setAge('42');
+    setHorizonYears(10);
+    setInitialCapital(500000);
+    setCurrency('USD');
+    setPrimaryGoal('balanced');
+    setProductScope('all');
+    setTargetYieldPct('');
+    setAnnualWithdrawal('');
+    setPrincipalGrowthPriority('auto');
+    setIlpPlanned(false);
+    setExtraNotes('');
+    setManualRiskTier('auto');
+    setResult(null);
+    setAiAnalysisByBasket({});
+    setSelectedBasketIndex(0);
+    setActiveSavedId(null);
+    setSyncedRiskSummary(null);
+    setAiSavedNotice('');
+    try {
+      sessionStorage.removeItem('ww_advisory_working_session');
+    } catch {
+      // ignore
+    }
   };
 
   const handleLoadProfile = (record) => {
@@ -375,7 +547,16 @@ const AdvisoryView = ({
     if (f.manualRiskTier) setManualRiskTier(f.manualRiskTier);
     setExtraNotes(f.extraNotes || '');
     setResult(record.result || null);
-    setAiAnalysis(record.aiAnalysis || null);
+    if (record.aiAnalysisByBasket && typeof record.aiAnalysisByBasket === 'object') {
+      setAiAnalysisByBasket(record.aiAnalysisByBasket);
+    } else if (record.aiAnalysis) {
+      const firstKey = record.result?.custom_fund_baskets?.[0]?.key || 'core';
+      setAiAnalysisByBasket({ [firstKey]: record.aiAnalysis });
+    } else {
+      setAiAnalysisByBasket({});
+    }
+    setSelectedBasketIndex(0);
+    setAiSavedNotice('');
     setActiveSavedId(record.id);
     setStep(record.result ? 2 : 1);
     setSavedDrawerOpen(false);
@@ -394,6 +575,12 @@ const AdvisoryView = ({
     localStorage.setItem('ww_advisory_saved_profiles', JSON.stringify(updated));
     setSavedProfiles(updated);
     if (activeSavedId === id) setActiveSavedId(null);
+    if (currentUser) {
+      fetch(`/api/quant/advisory-cases/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+        headers: authHeaders(),
+      }).catch(() => {});
+    }
   };
 
   const handleGenerateAiAnalysis = async () => {
@@ -519,18 +706,19 @@ const AdvisoryView = ({
         json = await requestExplain(false);
       }
 
-      setAiAnalysis(json);
-      if (activeSavedId) {
-        setSavedProfiles((prev) => {
-          const updated = prev.map((item) =>
-            item.id === activeSavedId
-              ? { ...item, aiAnalysis: json, savedAt: new Date().toISOString() }
-              : item
-          );
-          localStorage.setItem('ww_advisory_saved_profiles', JSON.stringify(updated));
-          return updated;
-        });
-      }
+      const basketKey = basket.key || String(selectedBasketIndex);
+      const nextAiMap = {
+        ...aiAnalysisByBasket,
+        [basketKey]: json,
+      };
+      setAiAnalysisByBasket(nextAiMap);
+      persistAdvisoryProfile({
+        nextResult: result,
+        nextAiByBasket: nextAiMap,
+        nextBasketKey: basketKey,
+        silent: true,
+      });
+      setAiSavedNotice(isEn ? 'Auto-saved to client profile' : '✓ 已自动保存至客户档案');
     } catch (err) {
       const elapsedSec = Math.round((Date.now() - startedAt) / 1000);
       const rawMsg = err?.message || 'AI generation failed';
@@ -597,22 +785,21 @@ const AdvisoryView = ({
   const handleApplyTacticalToBasket = () => {
     const tactical = aiAnalysis?.tactical_adjustment;
     if (!tactical || !Array.isArray(tactical.adjusted_holdings) || !result?.custom_fund_baskets) return;
-    setResult((prev) => {
-      if (!prev || !Array.isArray(prev.custom_fund_baskets)) return prev;
-      const updatedBaskets = prev.custom_fund_baskets.map((b, idx) => {
-        if (idx !== selectedBasketIndex) return b;
-        const merged = mergeTacticalHoldingsIntoBasket(b.holdings, tactical.adjusted_holdings);
-        const corePct = merged.filter((x) => x.core_role !== 'satellite').reduce((s, x) => s + Number(x.weight_pct || 0), 0);
-        const satPct = Math.max(0, 100 - corePct);
-        return {
-          ...b,
-          ai_adjusted: true,
-          holdings: merged,
-          metrics: b.metrics ? { ...b.metrics, core_pct: corePct, satellite_pct: satPct } : b.metrics,
-        };
-      });
-      return { ...prev, custom_fund_baskets: updatedBaskets };
+    const updatedBaskets = result.custom_fund_baskets.map((b, idx) => {
+      if (idx !== selectedBasketIndex) return b;
+      const merged = mergeTacticalHoldingsIntoBasket(b.holdings, tactical.adjusted_holdings);
+      const corePct = merged.filter((x) => x.core_role !== 'satellite').reduce((s, x) => s + Number(x.weight_pct || 0), 0);
+      const satPct = Math.max(0, 100 - corePct);
+      return {
+        ...b,
+        ai_adjusted: true,
+        holdings: merged,
+        metrics: b.metrics ? { ...b.metrics, core_pct: corePct, satellite_pct: satPct } : b.metrics,
+      };
     });
+    const nextResult = { ...result, custom_fund_baskets: updatedBaskets };
+    setResult(nextResult);
+    persistAdvisoryProfile({ nextResult, nextAiByBasket: aiAnalysisByBasket, silent: true });
     setTacticalAppliedSuccess(true);
     setTimeout(() => setTacticalAppliedSuccess(false), 2400);
   };
@@ -721,6 +908,18 @@ const AdvisoryView = ({
           >
             <FolderOpen size={14} /> {isEn ? `Saved Profiles (${savedProfiles.length})` : `已存客户方案 (${savedProfiles.length})`}
           </button>
+
+          {(result || activeSavedId || clientName) && (
+            <button
+              type="button"
+              onClick={handleResetAdvisorySession}
+              className="action-btn-secondary"
+              style={{ fontSize: '0.8rem', padding: '6px 12px' }}
+              title={isEn ? 'Start a blank client case' : '清空当前工作区，新建空白客户方案'}
+            >
+              <PlusCircle size={14} /> {isEn ? 'New Case' : '新建空白方案'}
+            </button>
+          )}
 
           <button
             type="button"
@@ -1744,6 +1943,11 @@ const AdvisoryView = ({
                       ? 'DeepSeek V4 Pro Thinking (Deep CoT ~90s)'
                       : 'DeepSeek V4 Pro 思考链 (深度 CoT 推演 ~90s)'}
                   </option>
+                  <option value="gemini-pro">
+                    {isEn
+                      ? 'Gemini 4 Carbon / Pro (OpenRouter · Macro Flagship)'
+                      : 'Gemini 4 Carbon / Pro (OpenRouter · 宏观深度旗舰)'}
+                  </option>
                   <option value="gemini-deep">
                     {isEn
                       ? 'Gemini 3.8 Flash (OpenRouter · Macro Deep Analysis)'
@@ -1761,8 +1965,8 @@ const AdvisoryView = ({
                   </option>
                   <option value="deepseek-flash">
                     {isEn
-                      ? 'DeepSeek V4.1 Flash (Fast Thinking · Ultra-Low Cost)'
-                      : 'DeepSeek V4.1 Flash (极速思考 · 极致省成本)'}
+                      ? 'DeepSeek V4.1 Flash (Fast Response · Ultra-Low Cost)'
+                      : 'DeepSeek V4.1 Flash (极速响应 · 极致省成本)'}
                   </option>
                 </select>
 
@@ -1831,21 +2035,63 @@ const AdvisoryView = ({
             {aiAnalysis ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border-subtle)', paddingBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '0.76rem', color: 'var(--text-secondary)', flexWrap: 'wrap' }}>
                     <span style={{ padding: '2px 8px', borderRadius: '4px', background: 'rgba(var(--accent-secondary-rgb), 0.12)', color: 'var(--accent-secondary)', fontWeight: 700 }}>
                       {aiAnalysis.model_used || 'AI Advisor'}
                     </span>
                     <span>来源: {aiAnalysis.provider === 'deepseek' ? 'DeepSeek 官方 API' : aiAnalysis.provider === 'openrouter' ? 'OpenRouter 聚合' : '量化规则库'}</span>
+                    {aiSavedNotice && (
+                      <span style={{ color: 'var(--success)', fontWeight: 600 }}>
+                        {aiSavedNotice}
+                      </span>
+                    )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleCopyAiReport}
-                    className="action-btn-secondary"
-                    style={{ fontSize: '0.74rem', padding: '3px 9px' }}
-                  >
-                    {copied ? <><Check size={13} style={{ color: 'var(--success)' }} /> {isEn ? 'Copied' : '已复制'}</> : <><Copy size={13} /> {isEn ? 'Copy Full Report' : '复制完整研判'}</>}
-                  </button>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        persistAdvisoryProfile();
+                        setAiSavedNotice(isEn ? '✓ Saved to client profile' : '✓ 已保存至客户档案');
+                      }}
+                      className="action-btn-secondary"
+                      style={{
+                        fontSize: '0.74rem',
+                        padding: '3px 9px',
+                        borderColor: 'var(--accent-color)',
+                        color: 'var(--accent-color)',
+                      }}
+                    >
+                      <Save size={13} /> {isEn ? 'Save Report & Case' : '保存报告与方案'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleCopyAiReport}
+                      className="action-btn-secondary"
+                      style={{ fontSize: '0.74rem', padding: '3px 9px' }}
+                    >
+                      {copied ? <><Check size={13} style={{ color: 'var(--success)' }} /> {isEn ? 'Copied' : '已复制'}</> : <><Copy size={13} /> {isEn ? 'Copy Full Report' : '复制完整研判'}</>}
+                    </button>
+                  </div>
                 </div>
+
+                {aiAnalysis.route_warning && (
+                  <div
+                    style={{
+                      padding: '8px 12px',
+                      borderRadius: '6px',
+                      background: 'rgba(245, 158, 11, 0.08)',
+                      border: '1px solid rgba(245, 158, 11, 0.3)',
+                      color: 'var(--warning, #d97706)',
+                      fontSize: '0.78rem',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '8px',
+                    }}
+                  >
+                    <AlertCircle size={15} style={{ flexShrink: 0 }} />
+                    <span>{aiAnalysis.route_warning}</span>
+                  </div>
+                )}
 
                 {/* 兜底规则引擎提示条（未配置 Key 或上游异常时提醒） */}
                 {aiAnalysis.provider === 'fallback_rule' && (
@@ -2396,7 +2642,9 @@ const AdvisoryView = ({
                         </div>
                         <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: '4px' }}>
                           <Clock size={12} /> {new Date(p.savedAt).toLocaleString()}
-                          {p.aiAnalysis && <span style={{ color: 'var(--accent-secondary)' }}>· 含 AI 归因报告</span>}
+                          {(p.aiAnalysis || p.hasAiReport || (p.aiAnalysisByBasket && Object.keys(p.aiAnalysisByBasket).length > 0)) && (
+                            <span style={{ color: 'var(--accent-secondary)', fontWeight: 600 }}>· 含 AI 归因报告</span>
+                          )}
                         </div>
                       </div>
 

@@ -31,7 +31,7 @@ const LEVEL_TO_ADVISORY_TIER = {
   5: 'aggressive',
 };
 
-const PACT_LABELS = {
+export const PACT_LABELS = {
   PREEMPTIVE_LOW_VOL: '事前防线优先（低波上限）',
   TRANSPARENT_ATTRIBUTION: '透明归因复盘',
   COOLING_72H: '72 小时冷静刹车契约',
@@ -343,4 +343,73 @@ export function buildRiskProfilesCsv(profiles = []) {
     p.created_at,
   ]);
   return '\uFEFF' + [header, ...rows].map((r) => r.map(esc).join(',')).join('\r\n');
+}
+
+/**
+ * 构建用于报告正文、AI 撰写上下文与 Word 导出的标准化三维风险问卷摘要
+ */
+export function buildRiskProfileReportContext(recordOrConstraint, constraintEval = null) {
+  if (!recordOrConstraint || typeof recordOrConstraint !== 'object') return null;
+
+  const isAlreadyExtracted =
+    'effective_level' in recordOrConstraint &&
+    'max_equity_pct' in recordOrConstraint &&
+    'ips_prefill' in recordOrConstraint &&
+    !('payload' in recordOrConstraint);
+
+  const c = isAlreadyExtracted
+    ? recordOrConstraint
+    : extractFisConstraints(recordOrConstraint);
+  if (!c) return null;
+
+  const rawWarnings = Array.isArray(c.warnings) ? c.warnings : [];
+  const warningLabels = rawWarnings.map((w) => WARNING_LABELS[w] || w);
+  const pactCode = String(c.ips_prefill?.E4_rebalance_pact || c.rebalance_pact || '').trim();
+  const pactLabel = pactCode ? (PACT_LABELS[pactCode] || pactCode) : '';
+
+  const out = {
+    id: String(c.id || ''),
+    respondent_name: String(c.respondent_name || '未命名问卷档案'),
+    assessed_at: String(c.created_at || c.assessed_at || ''),
+    effective_level: Number(c.effective_level),
+    effective_label: String(c.effective_label || LEVEL_LABELS[c.effective_level] || `L${c.effective_level}`),
+    ips_b3_tier: String(c.ips_b3_tier || ''),
+    capacity_level: Number(c.capacity_level || c.effective_level),
+    capacity_score: Number(c.capacity_score || 0),
+    tolerance_level: Number(c.tolerance_level || c.effective_level),
+    tolerance_score: Number(c.tolerance_score || 0),
+    required_level: Number(c.required_level || c.effective_level),
+    archetype: String(c.archetype || ''),
+    ips_type: String(c.ips_type || ''),
+    max_equity_pct: Number(c.max_equity_pct),
+    horizon_equity_cap_pct: Number(c.horizon_equity_cap_pct),
+    horizon_years_min: Number(c.horizon_years_min || 5),
+    target_vol_min_pct: Number(c.target_vol_min_pct),
+    target_vol_max_pct: Number(c.target_vol_max_pct),
+    max_drawdown_budget_pct: Number(c.max_drawdown_budget_pct),
+    insomnia_drawdown_pct: Number(c.insomnia_drawdown_pct),
+    underwater_tolerance_months: Number(c.underwater_tolerance_months),
+    cashflow_mode: String(c.cashflow_mode || 'ACCUMULATE'),
+    warnings: rawWarnings,
+    warning_labels: warningLabels,
+    rebalance_pact: pactCode,
+    rebalance_pact_label: pactLabel,
+    external_concentration: String(c.external_concentration || ''),
+    note: String(c.note || ''),
+  };
+
+  if (constraintEval && typeof constraintEval === 'object' && Array.isArray(constraintEval.checks)) {
+    out.compliance_eval = {
+      overall: constraintEval.overall || 'pending',
+      checks: constraintEval.checks.map((chk) => ({
+        key: chk.key,
+        label: chk.label,
+        actualText: chk.actualText,
+        limitText: chk.limitText,
+        status: chk.status,
+      })),
+    };
+  }
+
+  return out;
 }

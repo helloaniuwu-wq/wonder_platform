@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useCallback } from 'react';
+import React, { useMemo, useState, useCallback, useEffect } from 'react';
 import {
   AreaChart,
   Area,
@@ -24,10 +24,13 @@ import {
   ShieldCheck,
   Scale,
   Compass,
+  Save,
+  RotateCcw,
 } from 'lucide-react';
 import { authHeaders } from '../utils/auth';
 import XRayReportSection from './XRayReportSection';
 import { computePortfolioXRay } from '../utils/portfolioXRay';
+import { buildRiskProfileReportContext, evaluateLabAgainstConstraints } from '../utils/riskConstraints';
 
 // ── 可编辑文本块（定义在外部，确保焦点与 DOM 稳定性）──────────────────────────
 const EditableText = ({ fieldKey, tag = 'p', style, className, children, editMode, editableFields, onBlur }) => {
@@ -35,7 +38,7 @@ const EditableText = ({ fieldKey, tag = 'p', style, className, children, editMod
   const ref = React.useRef(null);
 
   React.useEffect(() => {
-    if (editMode && ref.current && ref.current.isConnected) {
+    if (editMode && ref.current && ref.current.isConnected && document.activeElement !== ref.current) {
       const val = editableFields[fieldKey];
       ref.current.innerText =
         val !== undefined && val !== null
@@ -45,7 +48,7 @@ const EditableText = ({ fieldKey, tag = 'p', style, className, children, editMod
             : ref.current.innerText || '';
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editMode, fieldKey]);
+  }, [editMode, fieldKey, editableFields[fieldKey]]);
 
   if (!editMode) {
     return (
@@ -226,6 +229,13 @@ const WealthReportContent = ({
   insurancePlan,
   insuranceEnabled,
   clientInfo,
+  activeRiskConstraint = null,
+  reportNarrative = null,
+  onNarrativeChange,
+  onSaveToScenario,
+  activeScenarioId = null,
+  activeScenarioName = '',
+  scenarioSaving = false,
   onOpenClientInfo,
   onClose,
   onGenerateWord,
@@ -239,7 +249,7 @@ const WealthReportContent = ({
   const dd = mcResult.drawdown || { p10: 0, p50: 0, p90: 0 };
   const cdd = mcResult.combined_drawdown || { p10: 0, p50: 0, p90: 0 };
 
-  const ci = clientInfo || {};
+  const ci = useMemo(() => clientInfo || {}, [clientInfo]);
   const clientAge = ci.age ? parseInt(ci.age, 10) : null;
   const clientName = ci.client_name || ci.name || '';
   const clientGoals = Array.isArray(ci.goals) ? ci.goals : [];
@@ -252,7 +262,10 @@ const WealthReportContent = ({
   const tacticalSummary = ci.tactical_summary_zh || '';
 
   const mcTargetKey = labData.mc_target_label || (labData.custom_portfolio ? 'custom_portfolio' : 'max_sharpe');
-  const mcTargetPortfolio = labData[mcTargetKey] || labData.max_sharpe || {};
+  const mcTargetPortfolio = useMemo(
+    () => labData[mcTargetKey] || labData.max_sharpe || {},
+    [labData, mcTargetKey]
+  );
   const cmaMode = labData.cma_mode || labMcSettings.cma_mode || 'forward_looking';
   const cmaLabel = CMA_LABELS[cmaMode] || cmaMode;
 
@@ -291,6 +304,54 @@ const WealthReportContent = ({
   const divCoverRatio = withdrawal1 > 0 ? Math.min(100, Math.round((firstYrDiv / withdrawal1) * 100)) : 100;
 
   const maxHistDdPct = Math.abs(labData.portfolio_diagnostics?.max_drawdown ?? dd.p50 ?? 0) * 100;
+
+  const localXRay = useMemo(
+    () =>
+      computePortfolioXRay({
+        holdings: Object.entries(mcTargetPortfolio.allocations || {})
+          .filter(([, w]) => Number(w) > 0)
+          .map(([isin, weight]) => ({ isin, weight: Number(weight) })),
+        quantFunds,
+        totalNav: capital,
+      }),
+    [mcTargetPortfolio, quantFunds, capital]
+  );
+
+  const effectiveConstraintForEval = useMemo(() => {
+    if (activeRiskConstraint) return activeRiskConstraint;
+    const rp = ci.risk_profile;
+    if (rp && Number(rp.effective_level) >= 1) {
+      return {
+        ...rp,
+        ips_prefill: { E4_rebalance_pact: rp.rebalance_pact || '' },
+      };
+    }
+    return null;
+  }, [activeRiskConstraint, ci.risk_profile]);
+
+  const constraintEval = useMemo(
+    () =>
+      evaluateLabAgainstConstraints({
+        constraints: effectiveConstraintForEval,
+        portfolioMetrics: mcTargetPortfolio,
+        diagnostics: labData.portfolio_diagnostics,
+        xrayData: xrayData || localXRay,
+      }),
+    [effectiveConstraintForEval, mcTargetPortfolio, labData.portfolio_diagnostics, xrayData, localXRay]
+  );
+
+  const riskProfile = useMemo(
+    () => buildRiskProfileReportContext(ci.risk_profile || effectiveConstraintForEval, constraintEval),
+    [ci.risk_profile, effectiveConstraintForEval, constraintEval]
+  );
+
+  const enrichedClientInfo = useMemo(() => {
+    if (!riskProfile) return ci;
+    return {
+      ...ci,
+      risk_profile: riskProfile,
+    };
+  }, [ci, riskProfile]);
 
   const holdingRows = useMemo(() => {
     const rationaleMap = ci.holdings_rationale || {};
@@ -410,12 +471,41 @@ const WealthReportContent = ({
 
   // ── Inline Editable Narratives & AI Co-Author State ─────────────────────────
   const [editMode, setEditMode] = useState(false);
-  const [aiModel, setAiModel] = useState('reasoner');
+  const [aiModel, setAiModel] = useState('deepseek-pro');
   const [aiWriting, setAiWriting] = useState(false);
+  const [aiElapsed, setAiElapsed] = useState(0);
+  const [aiStreamInfo, setAiStreamInfo] = useState(null);
   const [aiError, setAiError] = useState('');
   const [aiUsedLabel, setAiUsedLabel] = useState('');
+  const [saveBanner, setSaveBanner] = useState('');
+  const [localNarrative, setLocalNarrative] = useState(null);
 
-  const defaultExecSummary = `${clientName ? `尊敬的${clientName}：` : ''}围绕您设定的核心目标「${goalText}」与「${riskLabelZh}」风险预算，本建议书构建了初始规模 ${sym}${numFmt(capital)}（${currency}）的跨周期配置方案。${extraNotes ? `针对您特别提及的诉求（${extraNotes}），组合在流动性层级与权益风险暴露上均作了专项久期校准。` : ''}在 ${runYears} 年前瞻蒙特卡洛压力测试中，全周期资金不断流保障率达 ${solvencyPctStr}%，期末中性预期净值达 ${sym}${numFmt(p50)}（折合今日购买力约 ${sym}${numFmt(realP50)}）。`;
+  const activeNarrative = onNarrativeChange ? reportNarrative : localNarrative;
+  const updateNarrative = useCallback(
+    (updater) => {
+      if (onNarrativeChange) {
+        onNarrativeChange((prev) => (typeof updater === 'function' ? updater(prev) : updater));
+      } else {
+        setLocalNarrative((prev) => (typeof updater === 'function' ? updater(prev) : updater));
+      }
+    },
+    [onNarrativeChange]
+  );
+
+  useEffect(() => {
+    if (!aiWriting) return undefined;
+    const started = Date.now();
+    const timer = setInterval(() => {
+      setAiElapsed(Math.max(1, Math.floor((Date.now() - started) / 1000)));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [aiWriting]);
+
+  const riskProfileSummaryClause = riskProfile
+    ? `结合三维风险测评问卷（综合预算 L${riskProfile.effective_level}${riskProfile.ips_b3_tier ? `·${riskProfile.ips_b3_tier}` : ''}，能力 ${riskProfile.capacity_score} 分 × 心理 ${riskProfile.tolerance_score} 分${riskProfile.archetype ? `，「${riskProfile.archetype}」` : ''}），权益仓位严格校准于 ≤${riskProfile.max_equity_pct}% 约束内。`
+    : '';
+
+  const defaultExecSummary = `${clientName ? `尊敬的${clientName}：` : ''}围绕您设定的核心目标「${goalText}」与「${riskLabelZh}」风险预算，本建议书构建了初始规模 ${sym}${numFmt(capital)}（${currency}）的跨周期配置方案。${riskProfileSummaryClause}${extraNotes ? `针对您特别提及的诉求（${extraNotes}），组合在流动性层级与权益风险暴露上均作了专项久期校准。` : ''}在 ${runYears} 年前瞻蒙特卡洛压力测试中，${hasWithdrawal ? '全周期资金不断流保障率' : '方案长期稳健运行率'}达 ${solvencyPctStr}%，期末中性预期净值达 ${sym}${numFmt(p50)}（折合今日购买力约 ${sym}${numFmt(realP50)}）。`;
 
   const defaultMacroStrategy = `本方案采用「${cmaLabel}」进行前瞻期望校准。针对当前美元无风险利率处于高位区间（短债收益率具备约 4.5% 确定性票息支撑）、而美股宽基核心指数估值分位较高且股权风险溢价（ERP）相对收窄的市场结构，组合采取三层防御与增长耦合设计：${tacticalSummary || '以短久期高息债构筑安全气垫与近期刚性用款专款锁仓，搭配低估值红利资产贡献内生派息，并保留核心宽基敞口对抗长期通胀购买力缩水。'}`;
 
@@ -423,36 +513,97 @@ const WealthReportContent = ({
     ? `组合年化参考派息率达 ${divYieldPct.toFixed(2)}%，首年预计自动生成内生股息与票息现金流约 ${sym}${numFmt(firstYrDiv)}${withdrawal1 > 0 ? `（约可自然覆盖当期常规提领需求 ${divCoverRatio}%）` : ''}。${withdrawal2 > 0 ? `针对第 ${labMcSettings.withdrawal_start_2} 年预设的 ${sym}${numFmt(withdrawal2)} 专项大额支出，高息流动性底仓可提前隔离市场波动风险，杜绝熊市折价卖股。` : ''}`
     : `组合首年预计产生内生派息约 ${sym}${numFmt(firstYrDiv)}（参考派息率 ${divYieldPct.toFixed(2)}%）。在积累阶段，全部派息将自动触发分红再投资（DRIP），持续积累低成本份额、加速长期复利滚雪球。`;
 
-  const defaultRiskCommentary = `前瞻蒙特卡洛 2,000 条平行路径显示，组合年化波动率为 ${((mcTargetPortfolio.volatility || 0) * 100).toFixed(1)}%，中性情景最大回撤约 ${(Math.abs(dd.p50) * 100).toFixed(1)}%，极端逆风 P10 情景最大回撤边界为 ${(Math.abs(dd.p10) * 100).toFixed(1)}%。${availableStress.length > 0 ? '历史极端危机压力窗口回放验证了多资产跨周期对冲韧性。' : ''}建议严守 ±5% 漂移再平衡或半年度定期检视纪律，顺周期锁利、逆周期保持筹码稳定。`;
+  const defaultRiskCommentary = `前瞻蒙特卡洛 2,000 条平行路径显示，组合年化波动率为 ${((mcTargetPortfolio.volatility || 0) * 100).toFixed(1)}%，中性情景最大回撤约 ${(Math.abs(dd.p50) * 100).toFixed(1)}%，极端逆风 P10 情景最大回撤边界为 ${(Math.abs(dd.p10) * 100).toFixed(1)}%。${riskProfile ? `对照您问卷设定的情绪失眠回撤线（-${riskProfile.insomnia_drawdown_pct}%）与水下耐受期（${riskProfile.underwater_tolerance_months} 个月），方案在常规周期内留有充分心理缓冲区${riskProfile.rebalance_pact_label ? `，并建议配合「${riskProfile.rebalance_pact_label}」事前纪律执行` : ''}。` : ''}${availableStress.length > 0 ? '历史极端危机压力窗口回放验证了多资产跨周期对冲韧性。' : ''}建议严守 ±5% 漂移再平衡或半年度定期检视纪律，顺周期锁利、逆周期保持筹码稳定。`;
 
-  const [editableFields, setEditableFields] = useState({
-    executive_summary: defaultExecSummary,
-    macro_and_strategy: defaultMacroStrategy,
-    cashflow_and_solvency: defaultCashflowSolvency,
-    risk_and_stress_commentary: defaultRiskCommentary,
-    aboutUs: `本《专属资产配置建议书 (IPS)》由 ${advisorName} 依托 WONDER Atelier 买方量化研究引擎编制。我们致力于以机构级风控标准与透明买方视角，协助家庭穿越宏观利率周期与市场波动。`,
-    aboutService:
-      '投资组合交付仅是长期陪伴的起点。我们将持续为您跟踪持仓权重漂移（±5% 阈值触发提醒）、底仓派息覆盖率与宏观估值分位数切换，并每半年度出具深度检视复盘。',
-  });
+  const defaultAboutUs = `本《专属资产配置建议书 (IPS)》由 ${advisorName} 依托 WONDER Atelier 买方量化研究引擎编制。我们致力于以机构级风控标准与透明买方视角，协助家庭穿越宏观利率周期与市场波动。`;
+  const defaultAboutService =
+    '投资组合交付仅是长期陪伴的起点。我们将持续为您跟踪持仓权重漂移（±5% 阈值触发提醒）、底仓派息覆盖率与宏观估值分位数切换，并每半年度出具深度检视复盘。';
 
-  const handleFieldBlur = useCallback((fieldKey, e) => {
-    const text = e.currentTarget.innerText;
-    setEditableFields((prev) => ({ ...prev, [fieldKey]: text }));
-  }, []);
+  const editableFields = useMemo(() => {
+    const nar = activeNarrative && typeof activeNarrative === 'object' ? activeNarrative : {};
+    const fields = {
+      executive_summary: nar.executive_summary || defaultExecSummary,
+      macro_and_strategy: nar.macro_and_strategy || defaultMacroStrategy,
+      cashflow_and_solvency: nar.cashflow_and_solvency || defaultCashflowSolvency,
+      risk_and_stress_commentary: nar.risk_and_stress_commentary || defaultRiskCommentary,
+      aboutUs: nar.aboutUs || defaultAboutUs,
+      aboutService: nar.aboutService || defaultAboutService,
+    };
+    if (nar.holdings_commentary && typeof nar.holdings_commentary === 'object') {
+      Object.entries(nar.holdings_commentary).forEach(([k, v]) => {
+        if (typeof v === 'string' && v.trim()) {
+          fields[`role_${k}`] = v.trim();
+        }
+      });
+    }
+    Object.entries(nar).forEach(([k, v]) => {
+      if (k.startsWith('role_') && typeof v === 'string' && v.trim()) {
+        fields[k] = v.trim();
+      }
+    });
+    return fields;
+  }, [
+    activeNarrative,
+    defaultExecSummary,
+    defaultMacroStrategy,
+    defaultCashflowSolvency,
+    defaultRiskCommentary,
+    defaultAboutUs,
+    defaultAboutService,
+  ]);
+
+  const handleFieldBlur = useCallback(
+    (fieldKey, e) => {
+      const text = e.currentTarget.innerText;
+      updateNarrative((prev) => {
+        const base = prev && typeof prev === 'object' ? { ...prev } : {};
+        if (fieldKey.startsWith('role_')) {
+          const isin = fieldKey.slice(5);
+          base.holdings_commentary = { ...(base.holdings_commentary || {}), [isin]: text };
+          base[fieldKey] = text;
+        } else {
+          base[fieldKey] = text;
+        }
+        base.updated_at = new Date().toISOString();
+        return base;
+      });
+    },
+    [updateNarrative]
+  );
 
   const editProps = { editMode, editableFields, onBlur: handleFieldBlur };
 
+  const scrollToSection = useCallback((secId) => {
+    const el = document.getElementById(secId);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, []);
+
+  const hasAiNarrative = Boolean(
+    activeNarrative &&
+      (activeNarrative.model_used ||
+        activeNarrative.provider ||
+        activeNarrative.executive_summary ||
+        activeNarrative.macro_and_strategy)
+  );
+
   const handleAiCoAuthor = async () => {
+    setAiElapsed(0);
+    setAiStreamInfo({ stage: 'connecting', model: aiModel, reasoning_chars: 0, content_chars: 0 });
     setAiWriting(true);
     setAiError('');
-    try {
+    setSaveBanner('');
+
+    const requestNarrative = async (useStream) => {
       const res = await fetch('/api/lab/report-narrative', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders() },
         body: JSON.stringify({
           model: aiModel,
+          stream: useStream,
           lab_result: labData,
-          client_info: clientInfo || {},
+          client_info: enrichedClientInfo || {},
           stress_test: stressTestData || null,
           base_currency: currency,
           mc_settings: {
@@ -461,31 +612,120 @@ const WealthReportContent = ({
           },
         }),
       });
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json.detail || json.error || `HTTP ${res.status}`);
 
-      setEditableFields((prev) => {
-        const next = {
-          ...prev,
-          executive_summary: json.executive_summary || prev.executive_summary,
-          macro_and_strategy: json.macro_and_strategy || prev.macro_and_strategy,
-          cashflow_and_solvency: json.cashflow_and_solvency || prev.cashflow_and_solvency,
-          risk_and_stress_commentary: json.risk_and_stress_commentary || prev.risk_and_stress_commentary,
+      const ctype = (res.headers.get('content-type') || '').toLowerCase();
+      if (useStream && res.ok && ctype.includes('text/event-stream') && res.body?.getReader) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let finalJson = null;
+
+        const processBlock = (block) => {
+          if (!block.trim()) return;
+          let eventName = 'message';
+          const dataLines = [];
+          for (const line of block.split(/\r?\n/)) {
+            if (line.startsWith('event:')) eventName = line.slice(6).trim();
+            else if (line.startsWith('data:')) dataLines.push(line.slice(5).trim());
+          }
+          if (dataLines.length === 0) return;
+          let parsed = null;
+          try {
+            parsed = JSON.parse(dataLines.join('\n'));
+          } catch {
+            return;
+          }
+          if (eventName === 'progress') {
+            setAiStreamInfo(parsed);
+          } else if (eventName === 'result') {
+            finalJson = parsed;
+          } else if (eventName === 'error') {
+            const appErr = new Error(parsed?.detail || 'AI 撰写失败');
+            appErr.isAppError = true;
+            throw appErr;
+          }
         };
-        if (json.holdings_commentary && typeof json.holdings_commentary === 'object') {
-          Object.entries(json.holdings_commentary).forEach(([k, v]) => {
-            if (typeof v === 'string' && v.trim()) {
-              next[`role_${k}`] = v.trim();
-            }
-          });
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const parts = buffer.split(/\r?\n\r?\n/);
+          buffer = parts.pop() ?? '';
+          for (const part of parts) processBlock(part);
         }
-        return next;
+        if (buffer.trim()) processBlock(buffer);
+        if (!finalJson) throw new Error('流式连接结束但未返回完整叙事');
+        return finalJson;
+      }
+
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const httpErr = new Error(json.detail || json.error || `HTTP ${res.status}`);
+        httpErr.isAppError = true;
+        throw httpErr;
+      }
+      return json;
+    };
+
+    try {
+      let json = null;
+      try {
+        json = await requestNarrative(true);
+      } catch (streamErr) {
+        if (streamErr?.isAppError) throw streamErr;
+        json = await requestNarrative(false);
+      }
+
+      const cleanHoldings = {};
+      if (json.holdings_commentary && typeof json.holdings_commentary === 'object') {
+        Object.entries(json.holdings_commentary).forEach(([k, v]) => {
+          if (typeof v === 'string' && v.trim()) {
+            cleanHoldings[k] = v.trim();
+          }
+        });
+      }
+
+      const nextNarrative = {
+        ...(activeNarrative && typeof activeNarrative === 'object' ? activeNarrative : {}),
+        executive_summary: json.executive_summary || defaultExecSummary,
+        macro_and_strategy: json.macro_and_strategy || defaultMacroStrategy,
+        cashflow_and_solvency: json.cashflow_and_solvency || defaultCashflowSolvency,
+        risk_and_stress_commentary: json.risk_and_stress_commentary || defaultRiskCommentary,
+        holdings_commentary: cleanHoldings,
+        model_used: json.model_used || aiModel,
+        provider: json.provider || 'llm',
+        fallback_reason: json.fallback_reason || null,
+        route_warning: json.route_warning || null,
+        updated_at: new Date().toISOString(),
+      };
+      Object.entries(cleanHoldings).forEach(([k, v]) => {
+        nextNarrative[`role_${k}`] = v;
       });
+
+      updateNarrative(nextNarrative);
       setAiUsedLabel(`${json.model_used || aiModel}`);
+
+      if (activeScenarioId != null && onSaveToScenario) {
+        const saveRes = await onSaveToScenario(nextNarrative, { silent: true });
+        if (saveRes?.saved) {
+          setSaveBanner(`✓ 已自动保存至方案「${saveRes.scenarioName || activeScenarioName || '当前方案'}」`);
+        }
+      }
     } catch (err) {
       setAiError(err.message || 'AI 撰写失败，请检查模型配置或稍后重试');
     } finally {
       setAiWriting(false);
+      setAiStreamInfo(null);
+    }
+  };
+
+  const handleSaveReportClick = async () => {
+    if (!onSaveToScenario) return;
+    const res = await onSaveToScenario(activeNarrative || buildWordPayloadFromEdits(), { silent: false });
+    if (res?.saved) {
+      setSaveBanner(`✓ 已保存至方案「${res.scenarioName || activeScenarioName || '当前方案'}」`);
+      setTimeout(() => setSaveBanner(''), 3200);
     }
   };
 
@@ -540,9 +780,22 @@ const WealthReportContent = ({
               <button
                 type="button"
                 onClick={onOpenClientInfo}
-                style={{ background: 'rgba(255,255,255,0.06)', color: '#E7E4DC', border: '1px solid #3D3A34', padding: '6px 12px', borderRadius: '5px', cursor: 'pointer', fontSize: '0.78rem', display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+                style={{
+                  background: riskProfile ? 'rgba(30,77,59,0.55)' : 'rgba(255,255,255,0.06)',
+                  color: riskProfile ? '#A7F3D0' : '#E7E4DC',
+                  border: `1px solid ${riskProfile ? '#2B6A52' : '#3D3A34'}`,
+                  padding: '6px 12px',
+                  borderRadius: '5px',
+                  cursor: 'pointer',
+                  fontSize: '0.78rem',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                }}
+                title={riskProfile ? `已关联三维风测问卷 L${riskProfile.effective_level}（点击可更换或补充客户诉求）` : '设置客户档案并关联三维风险问卷'}
               >
-                <UserCheck size={13} /> 客户与诉求设置
+                <UserCheck size={13} />
+                {riskProfile ? `客户与风测档案 (L${riskProfile.effective_level})` : '客户与诉求设置'}
               </button>
             )}
           </div>
@@ -561,11 +814,13 @@ const WealthReportContent = ({
                 fontSize: '0.76rem',
               }}
             >
-              <option value="reasoner">DeepSeek R1 (深度推理旗舰)</option>
-              <option value="auto">DeepSeek V3 (推荐极速)</option>
-              <option value="claude-sonnet">Claude 3.7 Sonnet (私行文风)</option>
-              <option value="gemini-pro">Gemini 2.5 Pro (宏观投研)</option>
-              <option value="gemini">Gemini 2.5 Flash</option>
+              <option value="deepseek-pro">DeepSeek V4 Pro (默认极速旗舰)</option>
+              <option value="deepseek-pro-thinking">DeepSeek V4 Pro 思考链 (深度推理)</option>
+              <option value="claude-sonnet">Claude Sonnet 5.5 (私行级文风)</option>
+              <option value="gemini-pro">Gemini 4 Carbon / Pro (宏观旗舰)</option>
+              <option value="gemini-deep">Gemini 3.8 Flash (宏观高性价比)</option>
+              <option value="qwen-deep">Qwen 3.7 Plus (中文金融/投连险)</option>
+              <option value="deepseek-flash">DeepSeek V4.1 Flash (极速省成本)</option>
             </select>
             <button
               type="button"
@@ -588,14 +843,14 @@ const WealthReportContent = ({
               <Sparkles size={13} />
               {aiWriting ? 'AI 深度撰写中...' : 'AI 撰写定制叙事'}
             </button>
-            {aiUsedLabel && (
+            {(aiUsedLabel || activeNarrative?.model_used) && (
               <span style={{ fontSize: '0.7rem', color: '#86EFAC', fontFamily: 'var(--font-mono)' }}>
-                ✓ {aiUsedLabel}
+                ✓ {aiUsedLabel || activeNarrative.model_used}
               </span>
             )}
           </div>
 
-          {/* 右：编辑 / PDF / Word / 关闭 */}
+          {/* 右：编辑 / 保存 / PDF / Word / 关闭 */}
           <div style={{ display: 'flex', gap: '6px', alignItems: 'center', flexWrap: 'wrap' }}>
             <button
               type="button"
@@ -616,6 +871,29 @@ const WealthReportContent = ({
             >
               {editMode ? <><Check size={13} /> 完成编辑</> : <><Edit3 size={13} /> 编辑文案</>}
             </button>
+            {onSaveToScenario && (
+              <button
+                type="button"
+                onClick={handleSaveReportClick}
+                disabled={scenarioSaving}
+                style={{
+                  background: saveBanner ? '#166534' : 'rgba(154,111,56,0.2)',
+                  color: saveBanner ? '#DCFCE7' : '#FCD34D',
+                  border: `1px solid ${saveBanner ? '#22C55E' : '#9A6F38'}`,
+                  padding: '6px 11px',
+                  borderRadius: '5px',
+                  cursor: scenarioSaving ? 'wait' : 'pointer',
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                }}
+                title={activeScenarioId != null ? `保存定制文案到当前方案「${activeScenarioName}」` : '保存为策略方案以保留定制文案'}
+              >
+                <Save size={13} /> {scenarioSaving ? '保存中...' : saveBanner ? '已保存' : '保存报告'}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => window.print()}
@@ -638,7 +916,7 @@ const WealthReportContent = ({
             {onGenerateWord && (
               <button
                 type="button"
-                onClick={() => onGenerateWord(buildWordPayloadFromEdits())}
+                onClick={() => onGenerateWord(buildWordPayloadFromEdits(), aiModel, enrichedClientInfo)}
                 disabled={reportLoading}
                 style={{
                   background: '#28547A',
@@ -681,6 +959,129 @@ const WealthReportContent = ({
         {aiError && (
           <div className="no-print" style={{ background: '#7F1D1D', color: '#FECACA', padding: '8px 14px', borderRadius: '6px', fontSize: '0.8rem' }}>
             {aiError}
+          </div>
+        )}
+        {aiWriting && (
+          <div
+            className="no-print"
+            style={{
+              background: 'rgba(154,111,56,0.16)',
+              border: '1px solid #9A6F38',
+              borderRadius: '6px',
+              padding: '9px 14px',
+              color: '#FDE68A',
+              fontSize: '0.8rem',
+              lineHeight: 1.5,
+            }}
+          >
+            ✨ AI 正在结合客户画像与蒙特卡洛数据撰写专属叙事（模型：<span style={{ fontFamily: 'var(--font-mono)' }}>{aiStreamInfo?.model || aiModel}</span> · 已用时 {aiElapsed}s
+            {aiStreamInfo?.reasoning_chars > 0 ? ` · 思考 ${aiStreamInfo.reasoning_chars} 字` : ''}
+            {aiStreamInfo?.content_chars > 0 ? ` · 正文 ${aiStreamInfo.content_chars} 字` : ''}
+            ）… 完成后将自动写入下方：<strong>01 执行摘要</strong>、<strong>02 宏观研判与持仓选基逻辑</strong>、<strong>03 现金流解析</strong>、<strong>05 压力测试与风控点评</strong>。
+          </div>
+        )}
+        {saveBanner && (
+          <div
+            className="no-print"
+            style={{
+              background: 'rgba(22,101,52,0.22)',
+              border: '1px solid #22C55E',
+              borderRadius: '6px',
+              padding: '7px 14px',
+              color: '#BBF7D0',
+              fontSize: '0.8rem',
+            }}
+          >
+            {saveBanner}
+          </div>
+        )}
+        {!aiWriting && hasAiNarrative && (
+          <div
+            className="no-print"
+            style={{
+              background: '#1E1D1A',
+              border: '1px solid rgba(154,111,56,0.5)',
+              borderRadius: '8px',
+              padding: '10px 14px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '10px',
+              flexWrap: 'wrap',
+              color: '#F5F2EA',
+              fontSize: '0.78rem',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+              <span style={{ color: '#E8C58E', fontWeight: 700 }}>
+                ✦ AI 核心叙事已写入建议书正文（模型：{activeNarrative?.model_used || aiUsedLabel || '已定制'}
+                {activeNarrative?.provider === 'deepseek'
+                  ? ' · DeepSeek 官方'
+                  : activeNarrative?.provider === 'openrouter'
+                    ? ' · OpenRouter'
+                    : ''}
+                ）
+              </span>
+              {activeNarrative?.route_warning && (
+                <span style={{ color: '#FBBF24', fontSize: '0.74rem' }}>
+                  （{activeNarrative.route_warning}）
+                </span>
+              )}
+              {activeNarrative?.provider === 'fallback_rule' && (
+                <span style={{ color: '#FBBF24', fontSize: '0.74rem' }}>
+                  （已回退至量化规则模板：{activeNarrative?.fallback_reason || '未检测到可用大模型 API 密钥'}）
+                </span>
+              )}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+              {[
+                { id: 'ips-sec-01', label: '01 执行摘要' },
+                { id: 'ips-sec-02', label: '02 宏观与选基逻辑' },
+                { id: 'ips-sec-03', label: '03 派息与现金流' },
+                { id: 'ips-sec-05', label: '05 压力测试点评' },
+              ].map((nav) => (
+                <button
+                  key={nav.id}
+                  type="button"
+                  onClick={() => scrollToSection(nav.id)}
+                  style={{
+                    background: 'rgba(154,111,56,0.22)',
+                    color: '#FDE68A',
+                    border: '1px solid rgba(154,111,56,0.45)',
+                    borderRadius: '4px',
+                    padding: '3px 9px',
+                    cursor: 'pointer',
+                    fontSize: '0.74rem',
+                    fontWeight: 600,
+                  }}
+                >
+                  {nav.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => {
+                  updateNarrative(null);
+                  setAiUsedLabel('');
+                  setSaveBanner('');
+                }}
+                style={{
+                  background: 'transparent',
+                  color: '#A8A29E',
+                  border: '1px solid #3D3A34',
+                  borderRadius: '4px',
+                  padding: '3px 8px',
+                  cursor: 'pointer',
+                  fontSize: '0.73rem',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '4px',
+                }}
+                title="清空 AI 定制覆盖，恢复默认计算模板"
+              >
+                <RotateCcw size={12} /> 恢复默认模板
+              </button>
+            </div>
           </div>
         )}
         {editMode && (
@@ -770,10 +1171,27 @@ const WealthReportContent = ({
           </header>
 
           {/* ══ 第一章：客户画像、特殊诉求与执行摘要 ══ */}
-          <section className="ips-chapter">
+          <section className="ips-chapter" id="ips-sec-01">
             <div className="ips-chapter-header">
               <span className="ips-chapter-num">01</span>
               <h2 className="ips-chapter-title">客户财务画像、核心诉求与执行摘要</h2>
+              {hasAiNarrative && (
+                <span
+                  className="no-print"
+                  style={{
+                    fontSize: '0.7rem',
+                    fontWeight: 700,
+                    color: '#9A6F38',
+                    background: 'rgba(154,111,56,0.12)',
+                    border: '1px solid rgba(154,111,56,0.35)',
+                    borderRadius: '999px',
+                    padding: '2px 8px',
+                    marginLeft: '8px',
+                  }}
+                >
+                  ✦ AI 定制叙事
+                </span>
+              )}
               <span className="ips-chapter-en">CLIENT MANDATE &amp; SUMMARY</span>
             </div>
 
@@ -812,13 +1230,108 @@ const WealthReportContent = ({
                 </div>
               </div>
             </div>
+
+            {riskProfile && (
+              <div
+                className="ips-block-keep"
+                style={{
+                  marginTop: '12px',
+                  background: '#FFFFFF',
+                  border: '1px solid #D5CFC3',
+                  borderLeft: '3px solid #1E4D3B',
+                  borderRadius: '4px',
+                  padding: '12px 14px',
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '8px' }}>
+                  <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#1E4D3B', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <ShieldCheck size={15} />
+                    客户三维风险测评问卷画像与红线合规核验
+                    {riskProfile.id ? ` (${riskProfile.id})` : ''}
+                  </div>
+                  <span style={{ fontSize: '0.72rem', fontFamily: 'var(--font-mono)', fontWeight: 700, color: '#9A6F38', background: 'rgba(154,111,56,0.1)', border: '1px solid rgba(154,111,56,0.3)', borderRadius: '4px', padding: '2px 8px' }}>
+                    有效预算 L{riskProfile.effective_level} · {riskProfile.effective_label}
+                    {riskProfile.archetype ? ` · ${riskProfile.archetype}` : ''}
+                  </span>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '8px', fontSize: '0.79rem', color: '#292524', lineHeight: 1.6 }}>
+                  <div>
+                    <strong>三维分离评估：</strong>
+                    客观承受力 L{riskProfile.capacity_level} ({riskProfile.capacity_score} 分) × 心理容忍度 L{riskProfile.tolerance_level} ({riskProfile.tolerance_score} 分)
+                  </div>
+                  <div>
+                    <strong>心理防线与耐受：</strong>
+                    失眠回撤线 <span className="ips-mono">-{riskProfile.insomnia_drawdown_pct}%</span> · 水下耐受 <span className="ips-mono">{riskProfile.underwater_tolerance_months}</span> 个月
+                  </div>
+                  <div>
+                    <strong>约束边界：</strong>
+                    权益上限 <span className="ips-mono">≤{riskProfile.max_equity_pct}%</span> · 波动区间 <span className="ips-mono">{riskProfile.target_vol_min_pct}–{riskProfile.target_vol_max_pct}%</span>
+                  </div>
+                  <div>
+                    <strong>事前行为契约：</strong>
+                    {riskProfile.rebalance_pact_label || '纪律化半年度检视与再平衡'}
+                  </div>
+                </div>
+
+                {riskProfile.compliance_eval?.checks?.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', marginTop: '10px', paddingTop: '8px', borderTop: '1px dashed #DFDBD2' }}>
+                    {riskProfile.compliance_eval.checks.map((chk) => {
+                      const badgeColor = chk.status === 'pass' ? '#166534' : chk.status === 'warn' ? '#9A5B13' : '#991B1B';
+                      const badgeBg = chk.status === 'pass' ? 'rgba(22,101,52,0.08)' : chk.status === 'warn' ? 'rgba(154,91,19,0.08)' : 'rgba(153,27,27,0.08)';
+                      const statusText = chk.status === 'pass' ? '符合预算' : chk.status === 'warn' ? '临界提醒' : '超出约束';
+                      return (
+                        <span
+                          key={chk.key}
+                          style={{
+                            fontSize: '0.73rem',
+                            padding: '3px 9px',
+                            borderRadius: '4px',
+                            background: badgeBg,
+                            border: `1px solid ${badgeColor}`,
+                            color: badgeColor,
+                          }}
+                        >
+                          <strong>{chk.label}：</strong>
+                          <span className="ips-mono" style={{ fontWeight: 700 }}>{chk.actualText}</span>
+                          {' '}（红线 {chk.limitText} · {statusText}）
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {riskProfile.warning_labels?.length > 0 && (
+                  <div style={{ marginTop: '6px', fontSize: '0.75rem', color: '#78736A' }}>
+                    <strong>问卷行为关注点：</strong>{riskProfile.warning_labels.join('、')}
+                  </div>
+                )}
+              </div>
+            )}
           </section>
 
           {/* ══ 第二章：宏观时钟研判与首期建仓架构 ══ */}
-          <section className="ips-chapter">
+          <section className="ips-chapter" id="ips-sec-02">
             <div className="ips-chapter-header">
               <span className="ips-chapter-num">02</span>
               <h2 className="ips-chapter-title">宏观时钟研判与首期建仓配置方案</h2>
+              {hasAiNarrative && (
+                <span
+                  className="no-print"
+                  style={{
+                    fontSize: '0.7rem',
+                    fontWeight: 700,
+                    color: '#9A6F38',
+                    background: 'rgba(154,111,56,0.12)',
+                    border: '1px solid rgba(154,111,56,0.35)',
+                    borderRadius: '999px',
+                    padding: '2px 8px',
+                    marginLeft: '8px',
+                  }}
+                >
+                  ✦ AI 定制叙事
+                </span>
+              )}
               <span className="ips-chapter-en">MACRO REGIME &amp; PORTFOLIO ARCHITECTURE</span>
             </div>
 
@@ -830,12 +1343,27 @@ const WealthReportContent = ({
               <table className="ips-table">
                 <thead>
                   <tr>
-                    <th style={{ width: '92px' }}>标的代码</th>
-                    <th>资产名称与战略层级</th>
-                    <th style={{ textAlign: 'right', width: '74px' }}>配置权重</th>
-                    <th style={{ textAlign: 'right', width: '115px' }}>首期配置金额</th>
-                    <th style={{ textAlign: 'right', width: '76px' }}>参考股息</th>
-                    <th>战略角色与选基逻辑</th>
+                    <th style={{ width: '86px' }}>标的代码</th>
+                    <th style={{ width: '24%' }}>资产名称与战略层级</th>
+                    <th style={{ textAlign: 'right', width: '72px' }}>配置权重</th>
+                    <th style={{ textAlign: 'right', width: '108px' }}>首期配置金额</th>
+                    <th style={{ textAlign: 'right', width: '72px' }}>参考股息</th>
+                    <th>
+                      战略角色与选基逻辑
+                      {hasAiNarrative && (
+                        <span
+                          className="no-print"
+                          style={{
+                            fontSize: '0.66rem',
+                            fontWeight: 700,
+                            color: '#9A6F38',
+                            marginLeft: '6px',
+                          }}
+                        >
+                          ✦ AI 定制
+                        </span>
+                      )}
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
@@ -853,13 +1381,13 @@ const WealthReportContent = ({
                           {h.isProxy && h.proxyBenchmark ? ` (对标代理: ${h.proxyBenchmark})` : ''}
                         </div>
                       </td>
-                      <td className="ips-mono" style={{ textAlign: 'right', fontWeight: 700 }}>
+                      <td className="ips-mono ips-nowrap" style={{ textAlign: 'right', fontWeight: 700 }}>
                         {h.weightPct.toFixed(1)}%
                       </td>
-                      <td className="ips-mono" style={{ textAlign: 'right', fontWeight: 700, color: '#1E4D3B' }}>
+                      <td className="ips-mono ips-nowrap" style={{ textAlign: 'right', fontWeight: 700, color: '#1E4D3B' }}>
                         {sym}{numFmt(h.amount)}
                       </td>
-                      <td className="ips-mono" style={{ textAlign: 'right', color: '#9A6F38' }}>
+                      <td className="ips-mono ips-nowrap" style={{ textAlign: 'right', color: '#9A6F38' }}>
                         {h.divYieldPct > 0 ? `${h.divYieldPct.toFixed(2)}%` : '—'}
                       </td>
                       <td style={{ fontSize: '0.78rem', color: '#44403C', lineHeight: 1.55 }}>
@@ -872,11 +1400,12 @@ const WealthReportContent = ({
                 </tbody>
                 <tfoot>
                   <tr>
-                    <td>合计</td>
-                    <td>{holdingRows.length} 项跨周期核心标的（加权年费率 {labData.portfolio_diagnostics?.weighted_fee_pct != null ? `${labData.portfolio_diagnostics.weighted_fee_pct}%` : '—'}）</td>
-                    <td className="ips-mono" style={{ textAlign: 'right' }}>100.0%</td>
-                    <td className="ips-mono" style={{ textAlign: 'right' }}>{sym}{numFmt(capital)}</td>
-                    <td className="ips-mono" style={{ textAlign: 'right', color: '#9A6F38' }}>{divYieldPct.toFixed(2)}%</td>
+                    <td colSpan={2}>
+                      合计 · 共 {holdingRows.length} 项跨周期核心标的（加权年费率 {labData.portfolio_diagnostics?.weighted_fee_pct != null ? `${labData.portfolio_diagnostics.weighted_fee_pct}%` : '—'}）
+                    </td>
+                    <td className="ips-mono ips-nowrap" style={{ textAlign: 'right' }}>100.0%</td>
+                    <td className="ips-mono ips-nowrap" style={{ textAlign: 'right', color: '#1E4D3B' }}>{sym}{numFmt(capital)}</td>
+                    <td className="ips-mono ips-nowrap" style={{ textAlign: 'right', color: '#9A6F38' }}>{divYieldPct.toFixed(2)}%</td>
                     <td style={{ fontSize: '0.76rem' }}>首年预计自动产生派息现金流约 {sym}{numFmt(firstYrDiv)}</td>
                   </tr>
                 </tfoot>
@@ -892,10 +1421,27 @@ const WealthReportContent = ({
           </section>
 
           {/* ══ 第三章：内生派息引擎与全周期现金流规划 ══ */}
-          <section className="ips-chapter">
+          <section className="ips-chapter" id="ips-sec-03">
             <div className="ips-chapter-header">
               <span className="ips-chapter-num">03</span>
               <h2 className="ips-chapter-title">内生派息引擎与全周期现金流规划</h2>
+              {hasAiNarrative && (
+                <span
+                  className="no-print"
+                  style={{
+                    fontSize: '0.7rem',
+                    fontWeight: 700,
+                    color: '#9A6F38',
+                    background: 'rgba(154,111,56,0.12)',
+                    border: '1px solid rgba(154,111,56,0.35)',
+                    borderRadius: '999px',
+                    padding: '2px 8px',
+                    marginLeft: '8px',
+                  }}
+                >
+                  ✦ AI 定制叙事
+                </span>
+              )}
               <span className="ips-chapter-en">DIVIDEND ENGINE &amp; CASHFLOW SCHEDULE</span>
             </div>
 
@@ -1012,6 +1558,11 @@ const WealthReportContent = ({
               <span className="ips-chapter-en">MONTE CARLO CORRIDOR &amp; MILESTONES</span>
             </div>
 
+            <p className="ips-prose" style={{ marginBottom: '12px', fontSize: '0.83rem', color: '#44403C' }}>
+              <strong>推演方法论说明：</strong>
+              传统静态复利假设每年回报固定，无法反映牛熊顺序对提领账户的冲击（序列风险）。本节基于 <strong>几何布朗运动（GBM）与 Cholesky 跨资产相关性分解</strong> 生成 2,000 条独立平行市场路径，在纳入年度通胀、定期提领与分红再投资的动态规则下，量化检验方案在顺风、中性及极端逆风市场中的财富分布区间。
+            </p>
+
             <div className="ips-chart-box ips-block-keep">
               <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#1E4D3B', marginBottom: '8px' }}>
                 {runYears} 年期财富概率走廊（P90 顺风 / P50 基准中枢 / P10 极端逆风底线 · {currency}）
@@ -1039,6 +1590,52 @@ const WealthReportContent = ({
                   )}
                 </AreaChart>
               </ResponsiveContainer>
+            </div>
+
+            <div
+              className="ips-block-keep"
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+                gap: '10px',
+                marginBottom: '14px',
+              }}
+            >
+              <div style={{ background: '#FAF8F3', border: '1px solid #DFDBD2', borderLeft: '3px solid #1E4D3B', borderRadius: '4px', padding: '10px 12px' }}>
+                <div style={{ fontSize: '0.76rem', fontWeight: 700, color: '#1E4D3B', marginBottom: '4px' }}>
+                  {hasWithdrawal ? '① 全程资金不断流率' : '① 方案长期稳健运行率'}（{solvencyPctStr}%）与达标率（{successPctStr}%）
+                </div>
+                <p style={{ margin: 0, fontSize: '0.77rem', color: '#44403C', lineHeight: 1.58 }}>
+                  <strong>稳健运行率 / 不断流率</strong>衡量在 2,000 条模拟路径中，全 {runYears} 年期间账户净值始终大于零、从未枯竭断流的路径占比（≥85% 属安全充裕区）；<strong>目标达成率</strong>则指期末净值达到设定目标 {sym}{numFmt(labMcSettings.target)} 的路径占比。
+                </p>
+              </div>
+
+              <div style={{ background: '#FAF8F3', border: '1px solid #DFDBD2', borderLeft: '3px solid #9A6F38', borderRadius: '4px', padding: '10px 12px' }}>
+                <div style={{ fontSize: '0.76rem', fontWeight: 700, color: '#9A6F38', marginBottom: '4px' }}>
+                  ② 概率分位走廊：P90 顺风 / P50 中性 / P10 底线
+                </div>
+                <p style={{ margin: 0, fontSize: '0.77rem', color: '#44403C', lineHeight: 1.58 }}>
+                  <strong>P50（{sym}{numFmt(p50)}）</strong>为全部模拟路径的中位数，适合作为核心规划基准；<strong>P10（{sym}{numFmt(p10)}）</strong>为最差 10% 极端逆风下的防守底线，代表有 <strong>90% 概率</strong>期末资产高于此值；<strong>P90</strong> 则反映牛市顺风情景的向上弹性。
+                </p>
+              </div>
+
+              <div style={{ background: '#FAF8F3', border: '1px solid #DFDBD2', borderLeft: '3px solid #28547A', borderRadius: '4px', padding: '10px 12px' }}>
+                <div style={{ fontSize: '0.76rem', fontWeight: 700, color: '#28547A', marginBottom: '4px' }}>
+                  ③ 今日真实购买力（{sym}{numFmt(realP50)}）与通胀折现
+                </div>
+                <p style={{ margin: 0, fontSize: '0.77rem', color: '#44403C', lineHeight: 1.58 }}>
+                  将 {runYears} 年后的名义中性净值按年均 <strong>{labMcSettings.inflation}%</strong> 通胀假设折算回今日物价水平，剥离货币购买力贬值“水分”，确保期末财富的真实生活保障能力清晰可感。
+                </p>
+              </div>
+
+              <div style={{ background: '#FAF8F3', border: '1px solid #DFDBD2', borderLeft: '3px solid #991B1B', borderRadius: '4px', padding: '10px 12px' }}>
+                <div style={{ fontSize: '0.76rem', fontWeight: 700, color: '#991B1B', marginBottom: '4px' }}>
+                  ④ 前瞻校准模型、夏普比率与路径最大回撤
+                </div>
+                <p style={{ margin: 0, fontSize: '0.77rem', color: '#44403C', lineHeight: 1.58 }}>
+                  收益采用「{cmaLabel}」修正；<strong>夏普比率 {(mcTargetPortfolio.sharpe_ratio || 0).toFixed(2)}</strong>衡量每承担 1 份波动换取的超额回报；模拟路径最大回撤（中性 <strong>-{(Math.abs(dd.p50) * 100).toFixed(1)}%</strong> / 逆风 P10 <strong>-{(Math.abs(dd.p10) * 100).toFixed(1)}%</strong>）用于事前校准心理防线。
+                </p>
+              </div>
             </div>
 
             {milestones.length > 0 && (
@@ -1085,10 +1682,27 @@ const WealthReportContent = ({
           </section>
 
           {/* ══ 第五章：历史真实危机压力测试与风险控制边界 ══ */}
-          <section className="ips-chapter">
+          <section className="ips-chapter" id="ips-sec-05">
             <div className="ips-chapter-header">
               <span className="ips-chapter-num">05</span>
               <h2 className="ips-chapter-title">历史真实危机压力测试与风控纪律</h2>
+              {hasAiNarrative && (
+                <span
+                  className="no-print"
+                  style={{
+                    fontSize: '0.7rem',
+                    fontWeight: 700,
+                    color: '#9A6F38',
+                    background: 'rgba(154,111,56,0.12)',
+                    border: '1px solid rgba(154,111,56,0.35)',
+                    borderRadius: '999px',
+                    padding: '2px 8px',
+                    marginLeft: '8px',
+                  }}
+                >
+                  ✦ AI 定制叙事
+                </span>
+              )}
               <span className="ips-chapter-en">HISTORICAL STRESS TESTS &amp; RISK GUARDRAILS</span>
             </div>
 
@@ -1156,13 +1770,7 @@ const WealthReportContent = ({
 
           <XRayReportSection
             xrayData={xrayData}
-            localXRay={computePortfolioXRay({
-              holdings: Object.entries(mcTargetPortfolio.allocations || {})
-                .filter(([, w]) => Number(w) > 0)
-                .map(([isin, weight]) => ({ isin, weight: Number(weight) })),
-              quantFunds,
-              totalNav: Number(labMcSettings?.capital) || 0,
-            })}
+            localXRay={localXRay}
             currencySymbol={sym}
             sectionTitle="底层穿透 X-Ray（工具结构 · 双风格箱 · 合并重仓 · SOP 体检）"
           />

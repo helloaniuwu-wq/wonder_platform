@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AreaChart,
   Area,
@@ -19,9 +19,11 @@ import {
   TrendingUp,
   Layers,
   AlertTriangle,
+  Save,
 } from 'lucide-react';
 import XRayReportSection from './XRayReportSection';
 import { computePortfolioXRay } from '../utils/portfolioXRay';
+import { buildRiskProfileReportContext } from '../utils/riskConstraints';
 
 const CURRENCY_SYMBOL_MAP = {
   USD: '$',
@@ -63,7 +65,15 @@ function fmtPct(ratio, digits = 1, alreadyPct = false) {
   return `${pctVal.toFixed(digits)}%`;
 }
 
-function resolveRationale(isin, weightPct, stats, clientInfo) {
+function resolveRationale(isin, weightPct, stats, clientInfo, reportNarrative = null) {
+  const aiHoldings = reportNarrative?.holdings_commentary;
+  if (aiHoldings && typeof aiHoldings === 'object') {
+    const aiRole = aiHoldings[isin] || aiHoldings[String(isin).toUpperCase()];
+    if (aiRole && String(aiRole).trim()) return String(aiRole).trim();
+  }
+  const roleOverride = reportNarrative?.[`role_${isin}`] || reportNarrative?.[`role_${String(isin).toUpperCase()}`];
+  if (roleOverride && String(roleOverride).trim()) return String(roleOverride).trim();
+
   const map = clientInfo?.holdings_rationale;
   if (map && typeof map === 'object' && !Array.isArray(map)) {
     const direct = map[isin] || map[String(isin).toUpperCase()];
@@ -149,12 +159,18 @@ export default function ClientBriefReport({
   insuranceEnabled = false,
   insurancePlan = null,
   clientInfo = null,
+  activeRiskConstraint = null,
+  reportNarrative = null,
+  onSaveToScenario,
+  activeScenarioName = '',
+  scenarioSaving = false,
   onOpenClientInfo,
   onGenerateWord,
   reportLoading = false,
   onClose,
   onSwitchProfessional,
 }) {
+  const [saveNotice, setSaveNotice] = useState('');
   if (!labData || !labData.monte_carlo) return null;
 
   const mc = labData.monte_carlo;
@@ -237,7 +253,9 @@ export default function ClientBriefReport({
   const useSolvencyPrimary = hasWithdrawal && solvencyRate != null;
 
   const clientName = (clientInfo?.client_name || clientInfo?.name || '').trim() || '尊贵客户';
-  const riskBadge = clientInfo?.risk_label_zh || clientInfo?.risk_level || '稳健均衡型';
+  const riskProfile = buildRiskProfileReportContext(clientInfo?.risk_profile || activeRiskConstraint);
+  const enrichedClientInfo = riskProfile ? { ...(clientInfo || {}), risk_profile: riskProfile } : clientInfo;
+  const riskBadge = clientInfo?.risk_label_zh || clientInfo?.risk_level || (riskProfile ? `L${riskProfile.effective_level} ${riskProfile.ips_b3_tier}` : '稳健均衡型');
   const cmaLabel = settings.cma_mode === 'forward_looking' ? '前瞻估值利率修正 CMA' : '历史收缩均衡 CMA';
   const todayStr = new Date().toISOString().slice(0, 10);
 
@@ -294,7 +312,26 @@ export default function ClientBriefReport({
                 style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
               >
                 <UserCog size={15} aria-hidden="true" />
-                客户与诉求设置
+                {riskProfile ? `客户与风测档案 (L${riskProfile.effective_level})` : '客户与诉求设置'}
+              </button>
+            )}
+
+            {onSaveToScenario && (
+              <button
+                type="button"
+                className="btn-report secondary"
+                disabled={scenarioSaving}
+                onClick={async () => {
+                  const res = await onSaveToScenario(reportNarrative, { silent: false });
+                  if (res?.saved) {
+                    setSaveNotice(`✓ 已保存至「${res.scenarioName || activeScenarioName || '当前方案'}」`);
+                    setTimeout(() => setSaveNotice(''), 2800);
+                  }
+                }}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+              >
+                <Save size={15} aria-hidden="true" />
+                {scenarioSaving ? '保存中...' : saveNotice || '保存报告'}
               </button>
             )}
 
@@ -303,7 +340,7 @@ export default function ClientBriefReport({
                 type="button"
                 className="btn-report secondary"
                 disabled={reportLoading}
-                onClick={() => onGenerateWord()}
+                onClick={() => onGenerateWord(reportNarrative || null, 'deepseek-pro', enrichedClientInfo)}
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -400,7 +437,7 @@ export default function ClientBriefReport({
               <div className="ips-kpi-sub">
                 {useSolvencyPrimary
                   ? `期满零枯竭率 · 期末净值达标率 ${successRate != null ? fmtPct(successRate, 1) : '—'}`
-                  : '1,000 次蒙特卡洛路径达标概率'}
+                  : '2,000 次蒙特卡洛路径达标概率'}
               </div>
             </div>
 
@@ -448,16 +485,29 @@ export default function ClientBriefReport({
             </div>
 
             <p className="ips-prose" style={{ marginBottom: '10px' }}>
-              {clientInfo?.tactical_summary_zh ||
+              {reportNarrative?.executive_summary ||
+                clientInfo?.tactical_summary_zh ||
                 `基于客户 ${riskBadge} 的风险承载特征，本方案采用跨资产核心-卫星架构，首期投入 ${fmtMoney(capital, currency)}，兼顾 ${years} 年期中枢复合增长、波动率预算控制及${hasWithdrawal ? '稳定现金流提领连续性' : '长期通胀购买力保值'}。`}
             </p>
 
-            {(clientInfo?.extra_notes || clientInfo?.target_envelope || clientInfo?.ai_analysis_text) && (
+            {(riskProfile || clientInfo?.extra_notes || clientInfo?.target_envelope || clientInfo?.ai_analysis_text) && (
               <div className="ips-callout forest">
+                {riskProfile && (
+                  <div style={{ marginBottom: clientInfo?.extra_notes || clientInfo?.target_envelope || clientInfo?.ai_analysis_text ? '5px' : 0, fontSize: '0.82rem' }}>
+                    <strong>三维风险问卷核验：</strong>
+                    预算 <strong>L{riskProfile.effective_level} {riskProfile.effective_label}</strong>
+                    {riskProfile.archetype ? `（${riskProfile.archetype}）` : ''}
+                    {' · '}权益硬顶 ≤{riskProfile.max_equity_pct}%
+                    {' · '}失眠回撤线 -{riskProfile.insomnia_drawdown_pct}%（耐受 {riskProfile.underwater_tolerance_months} 月）
+                    {riskProfile.rebalance_pact_label ? ` · 契约：${riskProfile.rebalance_pact_label}` : ''}
+                  </div>
+                )}
                 {clientInfo?.target_envelope && (
                   <div style={{ marginBottom: '4px', fontSize: '0.82rem' }}>
                     <strong>组合目标框架：</strong>
-                    {clientInfo.target_envelope}
+                    {typeof clientInfo.target_envelope === 'object'
+                      ? `权益 ${clientInfo.target_envelope.target_equity_pct ?? '—'}% / 固收 ${clientInfo.target_envelope.target_bond_pct ?? '—'}% / 多元 ${clientInfo.target_envelope.target_other_pct ?? '—'}%`
+                      : String(clientInfo.target_envelope)}
                   </div>
                 )}
                 {clientInfo?.extra_notes && (
@@ -522,7 +572,7 @@ export default function ClientBriefReport({
                         {dyStr}
                       </td>
                       <td style={{ fontSize: '0.79rem', color: '#424A46', lineHeight: 1.5 }}>
-                        {resolveRationale(row.isin, row.weightPct, row.stats, clientInfo)}
+                        {resolveRationale(row.isin, row.weightPct, row.stats, clientInfo, reportNarrative)}
                       </td>
                     </tr>
                   );
@@ -698,6 +748,22 @@ export default function ClientBriefReport({
                 </div>
               ))}
             </div>
+
+            <div
+              style={{
+                marginTop: '10px',
+                padding: '9px 12px',
+                borderRadius: '4px',
+                background: '#FAF8F3',
+                border: '1px solid #DFD9CC',
+                fontSize: '0.74rem',
+                color: '#424A46',
+                lineHeight: 1.55,
+              }}
+            >
+              <strong>蒙特卡洛指标速读（基于 2,000 次 GBM 相关性路径）：</strong>
+              <strong>稳健运行率 / 不断流率</strong>反映全周期账户净值始终 &gt; 0 的安全比例；<strong>P50</strong> 为中性规划中枢，<strong>P10</strong> 代表最差 10% 极端逆风底线（即 90% 概率高于此值）；<strong>实质购买力</strong>则已按 {inflation}% 年均通胀折现为今日物价水平。
+            </div>
           </section>
 
           {/* Section 4: Cashflow, Insurance & Stress-Test Summary */}
@@ -850,7 +916,7 @@ export default function ClientBriefReport({
               <div style={{ fontWeight: 700, color: '#18201C', marginBottom: '3px' }}>
                 重要合规披露与投资风险提示 (IMPORTANT DISCLOSURE)
               </div>
-              本执行简报由 Wonder Atelier 量化投资引擎基于客户风险问卷、{cmaLabel}及蒙特卡洛 1,000 次随机路径生成，仅供专属财富配置方案沟通之用。历史绩效与压力测试回放不代表未来表现，实际建仓需结合流动性窗口与个人税务框架确认。
+              本执行简报由 Wonder Atelier 量化投资引擎基于客户风险问卷、{cmaLabel}及蒙特卡洛 2,000 次随机路径生成，仅供专属财富配置方案沟通之用。历史绩效与压力测试回放不代表未来表现，实际建仓需结合流动性窗口与个人税务框架确认。
             </div>
             <div style={{ textAlign: 'right', minWidth: '180px' }}>
               <div style={{ borderBottom: '1px solid #8D867A', paddingBottom: '4px', marginBottom: '4px', color: '#18201C', fontWeight: 600 }}>

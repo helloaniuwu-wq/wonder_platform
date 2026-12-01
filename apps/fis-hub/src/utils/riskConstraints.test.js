@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildRiskProfileMarkdown,
+  buildRiskProfileReportContext,
   buildRiskProfilesCsv,
   evaluateLabAgainstConstraints,
   extractEquityPctFromXRay,
@@ -160,5 +161,42 @@ describe('riskConstraints utilities', () => {
     const fallback = reconstructProfileEvaluation(sampleRow);
     expect(fallback.hasFullAnswers).toBe(false);
     expect(fallback.evaluation.effectiveLevel).toBe(2);
+  });
+
+  it('builds unified report context from either raw DB row or extracted constraint and attaches compliance_eval', () => {
+    expect(buildRiskProfileReportContext(null)).toBeNull();
+
+    const fromRow = buildRiskProfileReportContext(sampleRow);
+    expect(fromRow).not.toBeNull();
+    expect(fromRow.id).toBe('RP-20261130-ABC123');
+    expect(fromRow.effective_level).toBe(2);
+    expect(fromRow.max_equity_pct).toBe(35);
+    expect(fromRow.warning_labels).toContain('预期错配预警');
+
+    const extracted = extractFisConstraints(sampleRow);
+    const mockEval = {
+      overall: 'breach',
+      checks: [
+        {
+          key: 'equity',
+          label: '权益暴露上限',
+          actualText: '42.0%',
+          limitText: '≤ 35%',
+          status: 'breach',
+        },
+        {
+          key: 'drawdown',
+          label: '历史最大回撤',
+          actualText: '-9.0%',
+          limitText: '≤ -10%',
+          status: 'pass',
+        },
+      ],
+    };
+    const fromConstraint = buildRiskProfileReportContext(extracted, mockEval);
+    expect(fromConstraint).not.toBeNull();
+    expect(fromConstraint.id).toBe('RP-20261130-ABC123');
+    expect(fromConstraint.rebalance_pact_label).toContain('冷静');
+    expect(fromConstraint.compliance_eval).toEqual(mockEval);
   });
 });
