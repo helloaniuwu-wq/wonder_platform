@@ -28,7 +28,7 @@ import {
   Star,
 } from 'lucide-react';
 import { authHeaders } from '../utils/auth';
-import { gradeMeta } from '../utils/fundQuantUtils';
+import { computeClientIncomeGuidance, gradeMeta } from '../utils/fundQuantUtils';
 import { useLang } from '../i18n/langCore';
 
 const RISK_QUESTIONS = [
@@ -151,6 +151,7 @@ const AdvisoryView = ({
   const [productScope, setProductScope] = useState('all');
   const [targetYieldPct, setTargetYieldPct] = useState('');
   const [annualWithdrawal, setAnnualWithdrawal] = useState('');
+  const [principalGrowthPriority, setPrincipalGrowthPriority] = useState('auto');
   const [ilpPlanned, setIlpPlanned] = useState(false);
   const [extraNotes, setExtraNotes] = useState('');
 
@@ -226,6 +227,21 @@ const AdvisoryView = ({
       : RISK_TIERS.find((t) => t.id === manualRiskTier)?.score ?? computedScore;
   const tierMeta = RISK_TIERS.find((t) => t.id === effectiveTier) || RISK_TIERS[2];
 
+  const incomeGuidance = useMemo(
+    () =>
+      computeClientIncomeGuidance({
+        age,
+        horizonYears,
+        primaryGoal,
+        targetYieldPct,
+        annualWithdrawal,
+        initialCapital,
+        ilpPlanned,
+        principalGrowthPriority,
+      }),
+    [age, horizonYears, primaryGoal, targetYieldPct, annualWithdrawal, initialCapital, ilpPlanned, principalGrowthPriority]
+  );
+
   const handleScopeChange = (nextScope) => {
     setProductScope(nextScope);
     if (nextScope === 'aia_tmp2') {
@@ -275,6 +291,7 @@ const AdvisoryView = ({
         risk_level: effectiveTier,
         target_annual_yield_pct: targetYieldPct ? parseFloat(targetYieldPct) : null,
         annual_withdrawal: annualWithdrawal ? parseFloat(annualWithdrawal) : null,
+        principal_growth_priority: principalGrowthPriority,
         product_scope: productScope,
         ilp_planned: ilpPlanned,
         extra_notes: extraNotes.trim(),
@@ -322,6 +339,7 @@ const AdvisoryView = ({
         productScope,
         targetYieldPct,
         annualWithdrawal,
+        principalGrowthPriority,
         ilpPlanned,
         answers,
         manualRiskTier,
@@ -351,6 +369,7 @@ const AdvisoryView = ({
     setProductScope(f.productScope || 'all');
     setTargetYieldPct(f.targetYieldPct || '');
     setAnnualWithdrawal(f.annualWithdrawal || '');
+    setPrincipalGrowthPriority(f.principalGrowthPriority || 'auto');
     setIlpPlanned(Boolean(f.ilpPlanned));
     if (f.answers) setAnswers(f.answers);
     if (f.manualRiskTier) setManualRiskTier(f.manualRiskTier);
@@ -398,6 +417,7 @@ const AdvisoryView = ({
         risk_level: effectiveTier,
         target_annual_yield_pct: targetYieldPct ? parseFloat(targetYieldPct) : null,
         annual_withdrawal: annualWithdrawal ? parseFloat(annualWithdrawal) : null,
+        principal_growth_priority: principalGrowthPriority,
         product_scope: productScope,
         ilp_planned: ilpPlanned,
         extra_notes: extraNotes.trim(),
@@ -886,6 +906,73 @@ const AdvisoryView = ({
                 </div>
               </div>
 
+              <div className="form-group">
+                <label>{isEn ? 'Long-Term Principal Growth vs. Yield Priority' : '远期本金增长诉求（派息率与 ROC 校准）'}</label>
+                <select value={principalGrowthPriority} onChange={(e) => setPrincipalGrowthPriority(e.target.value)}>
+                  <option value="auto">
+                    {isEn ? 'Auto-calibrate by Age & Horizon (Recommended)' : '智能适配（依据客户年龄与期限自动校准）'}
+                  </option>
+                  <option value="high">
+                    {isEn ? 'High Principal Growth First (Low ROC Tolerance)' : '本金长期增值优先（严控 ROC，适度派息 2–4%）'}
+                  </option>
+                  <option value="balanced">
+                    {isEn ? 'Balanced Growth & Inflation-Hedged Yield' : '本金抗通胀与稳健派息均衡（3–5%）'}
+                  </option>
+                  <option value="cashflow_first">
+                    {isEn ? 'Current Cashflow Priority (Senior / Decumulation)' : '当期现金流优先（高龄/强提领，仍剔除严重蚀本）'}
+                  </option>
+                </select>
+              </div>
+
+              {incomeGuidance.active && (
+                <div
+                  style={{
+                    padding: '10px 12px',
+                    borderRadius: '6px',
+                    border: incomeGuidance.overRequested
+                      ? '1px solid rgba(245, 158, 11, 0.55)'
+                      : '1px solid rgba(16, 185, 129, 0.35)',
+                    background: incomeGuidance.overRequested
+                      ? 'rgba(245, 158, 11, 0.08)'
+                      : 'rgba(16, 185, 129, 0.06)',
+                    fontSize: '0.76rem',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '4px',
+                  }}
+                >
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '6px' }}>
+                    <strong style={{ color: incomeGuidance.overRequested ? '#d97706' : 'var(--success)' }}>
+                      {isEn
+                        ? `Lifecycle Yield & ROC Guard (${incomeGuidance.lifecycleLabelEn})`
+                        : `适龄派息率与防 ROC 侵蚀指引（${incomeGuidance.effectiveAge}岁 · ${incomeGuidance.lifecycleLabelZh}）`}
+                    </strong>
+                    <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--text-primary)' }}>
+                      {isEn
+                        ? `Target ${incomeGuidance.targetYieldMinPct.toFixed(1)}%–${incomeGuidance.targetYieldMaxPct.toFixed(1)}%`
+                        : `建议派息带 ${incomeGuidance.targetYieldMinPct.toFixed(1)}%–${incomeGuidance.targetYieldMaxPct.toFixed(1)}%`}
+                    </span>
+                  </div>
+                  <div style={{ color: 'var(--text-secondary)' }}>
+                    {isEn
+                      ? `Principal Growth Need: ${incomeGuidance.principalGrowthLabelEn}`
+                      : `远期本金需求：${incomeGuidance.principalGrowthLabelZh}`}
+                    {ilpPlanned && (
+                      <span>
+                        {isEn
+                          ? ` · ILAS Z-Series Cap ≤${incomeGuidance.ilasZSeriesCapPct}% (paired with Acc Core)`
+                          : ` · 投连险可持续 Z 系列上限 ≤${incomeGuidance.ilasZSeriesCapPct}%（其余配累积核心）`}
+                      </span>
+                    )}
+                  </div>
+                  {incomeGuidance.warningZh && (
+                    <div style={{ color: '#d97706', fontWeight: 600 }}>
+                      ⚠️ {isEn ? incomeGuidance.warningEn : incomeGuidance.warningZh}
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Primary Goals */}
               <div>
                 <div style={{ fontSize: '0.78rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '8px' }}>
@@ -1231,6 +1318,54 @@ const AdvisoryView = ({
               <span>| {isEn ? 'Max Drawdown Tolerance' : '回撤容忍上限'}: <strong>≤ {envelope.max_drawdown_pct}%</strong></span>
               <span>| {isEn ? 'Rebalance' : '建议再平衡'}: <strong>{envelope.suggested_rebalance_freq}</strong></span>
             </div>
+
+            {envelope.income_policy?.active && (
+              <div
+                style={{
+                  marginTop: '12px',
+                  padding: '10px 12px',
+                  borderRadius: '6px',
+                  background: envelope.income_policy.yield_warning_zh
+                    ? 'rgba(245, 158, 11, 0.08)'
+                    : 'rgba(16, 185, 129, 0.07)',
+                  border: envelope.income_policy.yield_warning_zh
+                    ? '1px solid rgba(245, 158, 11, 0.4)'
+                    : '1px solid rgba(16, 185, 129, 0.28)',
+                  fontSize: '0.77rem',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '4px',
+                }}
+              >
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '12px', alignItems: 'center', justifyContent: 'space-between' }}>
+                  <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
+                    {isEn
+                      ? `Income & ROC Sustainability Policy · ${envelope.income_policy.lifecycle_label_en} (Age ${envelope.income_policy.effective_age})`
+                      : `适龄派息与防 ROC 侵蚀策略 · ${envelope.income_policy.lifecycle_label_zh}（${envelope.income_policy.effective_age}岁）`}
+                  </span>
+                  <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--accent-color)', fontWeight: 700 }}>
+                    {isEn
+                      ? `Target Band ${envelope.income_policy.target_yield_min_pct.toFixed(1)}%–${envelope.income_policy.target_yield_max_pct.toFixed(1)}% · Single Cap ≤${envelope.income_policy.single_fund_yield_cap_pct.toFixed(1)}%`
+                      : `适龄派息带 ${envelope.income_policy.target_yield_min_pct.toFixed(1)}%–${envelope.income_policy.target_yield_max_pct.toFixed(1)}% · 单基上限 ≤${envelope.income_policy.single_fund_yield_cap_pct.toFixed(1)}%`}
+                  </span>
+                </div>
+                <div style={{ color: 'var(--text-secondary)' }}>
+                  {isEn
+                    ? `Principal Growth Need: ${envelope.income_policy.principal_growth_label_en}`
+                    : `远期本金增长需要：${envelope.income_policy.principal_growth_label_zh}`}
+                </div>
+                {prof?.ilp_planned && (
+                  <div style={{ color: 'var(--text-secondary)' }}>
+                    {isEn ? envelope.income_policy.ilas_z_strategy_en : envelope.income_policy.ilas_z_strategy_zh}
+                  </div>
+                )}
+                {envelope.income_policy.yield_warning_zh && (
+                  <div style={{ color: '#d97706', fontWeight: 600 }}>
+                    ⚠️ {isEn ? envelope.income_policy.yield_warning_en : envelope.income_policy.yield_warning_zh}
+                  </div>
+                )}
+              </div>
+            )}
           </section>
 
           {/* TRACK A: Custom 306-Fund Quantitative Baskets */}
@@ -1319,6 +1454,44 @@ const AdvisoryView = ({
                       {basket.metrics?.core_pct != null && (
                         <span style={{ fontSize: '0.68rem', padding: '2px 6px', borderRadius: '4px', background: 'var(--surface-subtle)', color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}>
                           {isEn ? `Core ${basket.metrics.core_pct}% / Sat ${basket.metrics.satellite_pct}%` : `核心 ${basket.metrics.core_pct}% / 卫星 ${basket.metrics.satellite_pct}%`}
+                        </span>
+                      )}
+                      {basket.metrics?.est_net_principal_growth_pct != null && (
+                        <span
+                          style={{
+                            fontSize: '0.68rem',
+                            padding: '2px 6px',
+                            borderRadius: '4px',
+                            fontFamily: 'var(--font-mono)',
+                            fontWeight: 700,
+                            background:
+                              basket.metrics.est_net_principal_growth_pct >= 0
+                                ? 'rgba(16, 185, 129, 0.12)'
+                                : 'rgba(245, 158, 11, 0.14)',
+                            color:
+                              basket.metrics.est_net_principal_growth_pct >= 0 ? 'var(--success)' : '#d97706',
+                          }}
+                        >
+                          {isEn
+                            ? `Net Retention ${basket.metrics.est_net_principal_growth_pct >= 0 ? '+' : ''}${basket.metrics.est_net_principal_growth_pct}%`
+                            : `净本金留存 ${basket.metrics.est_net_principal_growth_pct >= 0 ? '+' : ''}${basket.metrics.est_net_principal_growth_pct}%`}
+                        </span>
+                      )}
+                      {basket.universe_mode === 'ilas' && (basket.metrics?.z_series_pct || 0) > 0 && (
+                        <span
+                          style={{
+                            fontSize: '0.68rem',
+                            padding: '2px 6px',
+                            borderRadius: '4px',
+                            background: 'rgba(139, 92, 246, 0.12)',
+                            color: '#8b5cf6',
+                            fontFamily: 'var(--font-mono)',
+                            fontWeight: 700,
+                          }}
+                        >
+                          {isEn
+                            ? `Z-Series ${basket.metrics.z_series_pct}% / Acc ${100 - basket.metrics.z_series_pct}%`
+                            : `Z系列 ${basket.metrics.z_series_pct}% / 非Z ${100 - basket.metrics.z_series_pct}%`}
                         </span>
                       )}
                       {basket.ai_adjusted && (
@@ -1438,6 +1611,34 @@ const AdvisoryView = ({
                                     >
                                       <Star size={10} style={{ fill: '#f59e0b', color: '#f59e0b' }} />
                                       {isEn ? 'Core Pick' : '核心推荐'}
+                                    </span>
+                                  )}
+                                  {h.dividend_sustainability_label_zh && (envelope.income_policy?.active || h.is_z_series) && (
+                                    <span
+                                      style={{
+                                        fontSize: '0.62rem',
+                                        padding: '1px 5px',
+                                        borderRadius: '3px',
+                                        fontWeight: 700,
+                                        background:
+                                          h.z_series_tier === 'Z_AVOID_ROC_TRAP' || h.roc_risk === 'high' || h.roc_risk === 'severe'
+                                            ? 'rgba(239, 68, 68, 0.12)'
+                                            : h.z_series_tier === 'Z_WATCH_MILD_ROC' || h.roc_risk === 'moderate'
+                                              ? 'rgba(245, 158, 11, 0.14)'
+                                              : h.z_series_tier === 'Z_BALANCED_COVERED'
+                                                ? 'rgba(59, 130, 246, 0.12)'
+                                                : 'rgba(16, 185, 129, 0.12)',
+                                        color:
+                                          h.z_series_tier === 'Z_AVOID_ROC_TRAP' || h.roc_risk === 'high' || h.roc_risk === 'severe'
+                                            ? 'var(--danger)'
+                                            : h.z_series_tier === 'Z_WATCH_MILD_ROC' || h.roc_risk === 'moderate'
+                                              ? '#d97706'
+                                              : h.z_series_tier === 'Z_BALANCED_COVERED'
+                                                ? 'var(--info)'
+                                                : 'var(--success)',
+                                      }}
+                                    >
+                                      {isEn ? h.dividend_sustainability_label_en : h.dividend_sustainability_label_zh}
                                     </span>
                                   )}
                                   <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{h.name}</span>

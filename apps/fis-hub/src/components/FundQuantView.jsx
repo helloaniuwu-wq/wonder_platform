@@ -14,6 +14,7 @@ import {
   collectAvailableFundTags,
   collectAvailableManagers,
   domicileMeta,
+  evaluateFundDividendSustainability,
   filterAndSortFunds,
   fmtNum,
   fmtPct,
@@ -98,6 +99,7 @@ const FundQuantView = ({
   const [regionFilter, setRegionFilter] = useState('all');
   const [managerFilter, setManagerFilter] = useState('all');
   const [distType, setDistType] = useState('all');
+  const [incomeQuality, setIncomeQuality] = useState('all');
   const [roleFilter, setRoleFilter] = useState('all');
   const [currencyFilter, setCurrencyFilter] = useState('all');
   const [selectedTags, setSelectedTags] = useState([]);
@@ -134,6 +136,7 @@ const FundQuantView = ({
     regionFilter !== 'all' ||
     managerFilter !== 'all' ||
     distType !== 'all' ||
+    incomeQuality !== 'all' ||
     roleFilter !== 'all' ||
     currencyFilter !== 'all' ||
     selectedTags.length > 0 ||
@@ -153,6 +156,7 @@ const FundQuantView = ({
     setRegionFilter('all');
     setManagerFilter('all');
     setDistType('all');
+    setIncomeQuality('all');
     setRoleFilter('all');
     setCurrencyFilter('all');
     setSelectedTags([]);
@@ -176,6 +180,7 @@ const FundQuantView = ({
         region: regionFilter,
         manager: managerFilter,
         distType,
+        incomeQuality,
         role: roleFilter,
         currency: currencyFilter,
         tags: [],
@@ -195,6 +200,7 @@ const FundQuantView = ({
       regionFilter,
       managerFilter,
       distType,
+      incomeQuality,
       roleFilter,
       currencyFilter,
       assetClass,
@@ -414,6 +420,13 @@ const FundQuantView = ({
             <option value="all">{lang === 'en' ? 'All Share Classes' : '全部份额 (累积+派息)'}</option>
             <option value="acc">{lang === 'en' ? 'Accumulating (Acc)' : '累积型 (Acc)'}</option>
             <option value="dist">{lang === 'en' ? 'Distributing (Dist)' : '分派 / 派息型 (Dist)'}</option>
+          </select>
+
+          <select value={incomeQuality} onChange={(e) => setIncomeQuality(e.target.value)} className="atelier-select" style={{ width: 'auto' }}>
+            <option value="all">{lang === 'en' ? 'All Income Quality' : '全部派息质量'}</option>
+            <option value="sustainable_dist">{lang === 'en' ? 'Sustainable Dist (Low ROC)' : '可持续派息 (低ROC)'}</option>
+            <option value="z_sustainable">{lang === 'en' ? 'ILAS Sustainable Z-Series' : '投连险可持续 Z 系列'}</option>
+            <option value="exclude_high_roc">{lang === 'en' ? 'Exclude High/Severe ROC' : '排除高 ROC 侵蚀'}</option>
           </select>
 
           {availableManagers.length > 0 && (
@@ -876,7 +889,34 @@ const FundQuantView = ({
                       <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>{fmtPct(f.vol_3y)}</td>
                       <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', color: 'var(--danger)' }}>{fmtPct(f.max_dd_3y)}</td>
                       <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', fontWeight: 700 }}>{fmtNum(f.sharpe_3y)}</td>
-                      <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', color: 'var(--info)' }}>{fmtPct(f.div_yield_ttm)}</td>
+                      <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', color: 'var(--info)' }}>
+                        {(() => {
+                          const ds = f.is_distributing ? evaluateFundDividendSustainability(f) : null;
+                          return (
+                            <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', gap: '2px' }}>
+                              <span>{fmtPct(f.div_yield_ttm)}</span>
+                              {ds && (
+                                <span
+                                  style={{
+                                    fontSize: '0.6rem',
+                                    padding: '0 4px',
+                                    borderRadius: '3px',
+                                    background: ds.bg,
+                                    color: ds.color,
+                                    fontFamily: 'inherit',
+                                    fontWeight: 700,
+                                  }}
+                                  title={`${lang === 'en' ? ds.label_en : ds.label_zh} · ${
+                                    ds.est_total_return_pct != null ? `估算总回报 ${ds.est_total_return_pct}%` : ''
+                                  }${ds.net_principal_growth_pct != null ? ` · 净本金留存 ${ds.net_principal_growth_pct >= 0 ? '+' : ''}${ds.net_principal_growth_pct}%` : ''}`}
+                                >
+                                  {lang === 'en' ? ds.short_en : ds.short_zh}
+                                </span>
+                              )}
+                            </div>
+                          );
+                        })()}
+                      </td>
                       <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
                         <span style={{ padding: '2px 7px', borderRadius: '4px', background: gm.bg, color: gm.color, fontWeight: 700, fontSize: '0.76rem' }}>
                           {gm.label} {f.quant_score != null ? f.quant_score.toFixed(0) : ''}

@@ -18,11 +18,14 @@ import {
   buildTacticalCandidatePool,
   compareHomogeneousFunds,
   computeHoldingsOverlap,
+  computeIncomeYieldPolicy,
+  evaluateDividendSustainability,
   getFundDomicile,
   getHorizonEquityHardCap,
   getRiskEnvelope,
   hasUsEstateTaxConcern,
   inferFundRole,
+  isAiaZSeriesFund,
   isHkBrokerEligibleFund,
   isHkBrokerLowFeeEtf,
   isIlasFund,
@@ -2453,5 +2456,367 @@ describe("loadQuantCatalog D1 read optimization", () => {
     expect(round).toBe(2);
     expect(fresh.lookup.get("NEW")?.name).toBe("Fresh Fund");
     expect(fresh.lookup.get("OLD")).toBeUndefined();
+  });
+});
+
+describe("Lifecycle Income Yield Suitability, ROC Erosion Defense & Sustainable Z-Series Selection", () => {
+  it("evaluates dividend sustainability accurately across ETFs, IG bonds, high-ROC CEFs, and AIA Z-Series", () => {
+    const schd = evaluateDividendSustainability({
+      code: "SCHD",
+      name: "Schwab US Dividend Equity ETF",
+      asset_class: "股票",
+      ilas_platform: "非投连险-美股分红型ETF",
+      currency: "USD",
+      is_distributing: true,
+      div_yield_ttm: 0.036,
+      ret_3y_ann: 0.085,
+      ret_5y_ann: 0.105,
+      fee_pct: 0.06,
+      tags: [],
+    });
+    expect(schd.roc_risk).toBe("low");
+    expect(schd.net_principal_growth_pct).toBeGreaterThan(2);
+    expect(schd.is_z_series).toBe(false);
+
+    // Organic IG bond ETF should NOT be falsely marked as high ROC
+    const lqde = evaluateDividendSustainability({
+      code: "LQDE",
+      name: "iShares $ Corp Bond UCITS ETF (Dist)",
+      asset_class: "固定收益",
+      ilas_platform: "非投连险-债券基金比较",
+      currency: "USD",
+      is_distributing: true,
+      div_yield_ttm: 0.052,
+      ret_3y_ann: 0.042,
+      ret_5y_ann: -0.008,
+      fee_pct: 0.2,
+      tags: ["爱尔兰UCITS"],
+    });
+    expect(lqde.roc_risk).toBe("low");
+
+    // Severe ROC CEF trap (13.7% payout vs ~1.5% / -0.1% total return)
+    const pty = evaluateDividendSustainability({
+      code: "PTY",
+      name: "PIMCO Corporate & Income Opportunity Fund",
+      asset_class: "固定收益",
+      ilas_platform: "非投连险-分红型基金",
+      currency: "USD",
+      is_distributing: true,
+      div_yield_ttm: 0.1374,
+      ret_3y_ann: 0.015,
+      ret_5y_ann: -0.001,
+      fee_pct: 1.9,
+      tags: ["高派息"],
+    });
+    expect(pty.roc_risk).toBe("severe");
+    expect(pty.net_principal_growth_pct).toBeLessThan(-10);
+
+    // AIA Z-series spectrum
+    const z03 = {
+      code: "Z03",
+      aia_code: "Z03",
+      name: "摩根亞太入息基金A（每月派息）",
+      asset_class: "混合",
+      ilas_platform: "AIA 卓达智悦2",
+      currency: "USD",
+      is_distributing: true,
+      div_yield_ttm: 0.0453,
+      ret_3y_ann: 0.101,
+      ret_5y_ann: 0.048,
+      tags: [],
+    };
+    expect(isAiaZSeriesFund(z03)).toBe(true);
+    expect(evaluateDividendSustainability(z03).z_series_tier).toBe("Z_CORE_SUSTAINABLE");
+
+    const z17 = evaluateDividendSustainability({
+      code: "Z17",
+      aia_code: "Z17",
+      name: "貝萊德系統分析環球股票高息基金 A6",
+      asset_class: "股票",
+      ilas_platform: "AIA 卓达智悦2",
+      currency: "USD",
+      is_distributing: true,
+      div_yield_ttm: 0.082,
+      ret_3y_ann: 0.135,
+      ret_5y_ann: 0.087,
+      fee_pct: 1.5,
+      tags: ["备兑认购期权"],
+    });
+    expect(z17.roc_risk).toBe("low");
+    expect(z17.z_series_tier).toBe("Z_BALANCED_COVERED");
+
+    const z36 = evaluateDividendSustainability({
+      code: "Z36",
+      aia_code: "Z36",
+      name: "Amundi Funds - US Short Term Bond A2 USD MTD3 (D)",
+      asset_class: "固定收益",
+      ilas_platform: "AIA 卓达智悦2",
+      currency: "USD",
+      is_distributing: true,
+      div_yield_ttm: 0.0551,
+      ret_3y_ann: 0.04,
+      tags: [],
+    });
+    expect(z36.roc_risk).toBe("moderate");
+    expect(z36.z_series_tier).toBe("Z_WATCH_MILD_ROC");
+
+    const z07 = evaluateDividendSustainability({
+      code: "Z07",
+      aia_code: "Z07",
+      name: "Allianz Income and Growth Class AM",
+      asset_class: "混合",
+      ilas_platform: "AIA 卓达智悦2",
+      currency: "USD",
+      is_distributing: true,
+      div_yield_ttm: 0.0865,
+      ret_3y_ann: -0.053,
+      ret_5y_ann: -0.036,
+      tags: ["非推荐选择"],
+    });
+    expect(z07.roc_risk).toBe("severe");
+    expect(z07.z_series_tier).toBe("Z_AVOID_ROC_TRAP");
+
+    const z69 = evaluateDividendSustainability({
+      code: "Z69",
+      aia_code: "Z69",
+      name: "abrdn EM Corporate Bond Fund A Fixed MIncA USD",
+      asset_class: "固定收益",
+      ilas_platform: "AIA 卓达智悦2",
+      currency: "USD",
+      is_distributing: true,
+      div_yield_ttm: 0.0738,
+      fee_pct: 3.18,
+      tags: ["资本返还"],
+    });
+    expect(z69.roc_risk).toBe("severe");
+    expect(z69.z_series_tier).toBe("Z_AVOID_ROC_TRAP");
+  });
+
+  it("calibrates target yield bands by age & principal growth need and warns on over-yield requests", () => {
+    const young = computeIncomeYieldPolicy(
+      normalizeProfile({
+        age: 35,
+        horizon_years: 20,
+        primary_goal: "income",
+        target_annual_yield_pct: 8.0,
+      }),
+      { incomeFocus: true, withdrawalRatePct: 0 }
+    );
+    expect(young.lifecycle_stage).toBe("young_growth_income");
+    expect(young.principal_growth_need).toBe("high");
+    expect(young.target_yield_max_pct).toBe(4.0);
+    expect(young.recommended_yield_pct).toBeLessThanOrEqual(4.5);
+    expect(young.ilas_z_series_cap_pct).toBeLessThanOrEqual(60);
+    expect(young.yield_warning_zh).toContain("ROC");
+
+    const midlife = computeIncomeYieldPolicy(
+      normalizeProfile({ age: 52, horizon_years: 15, primary_goal: "income", target_annual_yield_pct: 4.5 }),
+      { incomeFocus: true, withdrawalRatePct: 0 }
+    );
+    expect(midlife.lifecycle_stage).toBe("midlife_balanced_income");
+    expect(midlife.ilas_z_series_cap_pct).toBe(70);
+    expect(midlife.yield_warning_zh).toBeNull();
+
+    const retired = computeIncomeYieldPolicy(
+      normalizeProfile({ age: 68, horizon_years: 10, primary_goal: "retirement" }),
+      { incomeFocus: true, withdrawalRatePct: 4.5 }
+    );
+    expect(retired.lifecycle_stage).toBe("retirement_sustainable_income");
+    expect(retired.ilas_z_series_cap_pct).toBe(100);
+
+    const seniorOverride = computeIncomeYieldPolicy(
+      normalizeProfile({
+        age: 38,
+        horizon_years: 15,
+        primary_goal: "income",
+        principal_growth_priority: "cashflow_first",
+      }),
+      { incomeFocus: true, withdrawalRatePct: 0 }
+    );
+    expect(seniorOverride.lifecycle_stage).toBe("senior_cashflow_priority");
+  });
+
+  it("defends non-ILAS young income clients against severe ROC CEFs and enforces AIA ILAS Sustainable Z-Series barbell", () => {
+    const mk = (over: Partial<any>) => ({
+      slug: over.slug,
+      code: over.code || over.slug,
+      aia_code: over.aia_code || null,
+      isin: over.isin || null,
+      yahoo_ticker: over.yahoo_ticker || null,
+      cn_code: null,
+      name: over.name || over.slug,
+      name_en: null,
+      manager: over.manager || "Mgr",
+      asset_class: over.asset_class || "股票",
+      ilas_platform: over.ilas_platform || "非投连险-国际股票",
+      currency: over.currency || "USD",
+      risk_class: null,
+      morningstar_stars: 4,
+      fee_pct: over.fee_pct ?? 0.3,
+      role: over.role || null,
+      fit_plans: [],
+      tags: over.tags || ["推荐选择"],
+      commentary: null,
+      twin_code: over.twin_code || null,
+      is_distributing: Boolean(over.is_distributing),
+      benchmark_code: over.benchmark_code || "SPY",
+      primary_source: "yfinance",
+      data_tier: "A",
+      is_trackable: true,
+      status: "active",
+      as_of_date: "2026-11-28",
+      valuation_date: "2026-11-28",
+      latest_nav: 100,
+      ret_1m: 0.01,
+      ret_3m: 0.02,
+      ret_6m: 0.04,
+      ret_ytd: 0.07,
+      ret_1y: over.ret_1y ?? 0.08,
+      ret_3y_ann: over.ret_3y_ann ?? 0.08,
+      ret_5y_ann: over.ret_5y_ann ?? 0.08,
+      vol_1y: 0.1,
+      vol_3y: over.vol_3y ?? 0.1,
+      max_dd_1y: -0.05,
+      max_dd_3y: -0.1,
+      max_dd_5y: -0.15,
+      dd_recovery_days: 30,
+      sharpe_3y: over.sharpe_3y ?? 0.8,
+      sortino_3y: 0.9,
+      calmar_3y: 0.7,
+      beta_3y: 0.8,
+      alpha_3y: over.alpha_3y ?? 0.01,
+      r2_3y: 0.9,
+      ir_3y: 0.2,
+      div_yield_ttm: over.div_yield_ttm ?? 0,
+      peer_rank_pct: 20,
+      quant_score: over.quant_score ?? 82,
+      quant_grade: "A",
+      obs_days: 500,
+      anomalies: [],
+    });
+
+    // 1. Non-ILAS young income client (age 35) vs severe ROC CEF traps
+    const nonIlasPool = [
+      mk({ slug: "US_SCHD", code: "SCHD", name: "Schwab US Dividend Equity ETF", ilas_platform: "非投连险-美股分红型ETF", asset_class: "股票", is_distributing: true, div_yield_ttm: 0.036, ret_3y_ann: 0.09, ret_5y_ann: 0.10, fee_pct: 0.06, quant_score: 88 }),
+      mk({ slug: "US_VTI", code: "VTI", name: "Vanguard Total Stock Market ETF", ilas_platform: "非投连险-国际股票", asset_class: "股票", is_distributing: false, div_yield_ttm: 0.013, ret_3y_ann: 0.14, ret_5y_ann: 0.12, fee_pct: 0.03, quant_score: 92 }),
+      mk({ slug: "US_VCIT", code: "VCIT", name: "Vanguard Interm-Term Corp Bd ETF", ilas_platform: "非投连险-债券基金比较", asset_class: "固定收益", is_distributing: true, div_yield_ttm: 0.048, ret_3y_ann: 0.053, ret_5y_ann: 0.015, fee_pct: 0.04, benchmark_code: "AGG", quant_score: 84 }),
+      mk({ slug: "US_BND", code: "BND", name: "Vanguard Total Bond Market ETF", ilas_platform: "非投连险-债券基金比较", asset_class: "固定收益", is_distributing: true, div_yield_ttm: 0.042, ret_3y_ann: 0.045, ret_5y_ann: 0.01, fee_pct: 0.03, benchmark_code: "AGG", quant_score: 82 }),
+      mk({ slug: "BD_PTY", code: "PTY", name: "PIMCO Corporate & Income Opportunity", ilas_platform: "非投连险-分红型基金", asset_class: "固定收益", is_distributing: true, div_yield_ttm: 0.1374, ret_3y_ann: 0.015, ret_5y_ann: -0.001, fee_pct: 1.9, benchmark_code: "HYG", quant_score: 86 }),
+      mk({ slug: "BD_PCN", code: "PCN", name: "PIMCO Corporate & Income Strategy", ilas_platform: "非投连险-分红型基金", asset_class: "固定收益", is_distributing: true, div_yield_ttm: 0.1319, ret_3y_ann: 0.051, ret_5y_ann: -0.006, fee_pct: 1.8, benchmark_code: "HYG", quant_score: 85 }),
+    ];
+
+    const youngNonIlas = normalizeProfile({
+      age: 35,
+      horizon_years: 20,
+      primary_goal: "income",
+      risk_level: "balanced",
+      product_scope: "non_ilas",
+    });
+    const nonIlasRes = buildCustomFundBaskets(nonIlasPool as any, youngNonIlas, getRiskEnvelope(youngNonIlas));
+    for (const b of nonIlasRes.baskets) {
+      const codes = b.holdings.map((h) => h.code);
+      expect(codes).not.toContain("PTY");
+      expect(codes).not.toContain("PCN");
+      expect(b.metrics.est_net_principal_growth_pct).toBeGreaterThan(0);
+    }
+
+    // 2. AIA ILAS Sustainable Z-Series Barbell across Young (35), Midlife (52), Retired (68)
+    const aiaPool = [
+      mk({ slug: "A22_F", code: "A22", aia_code: "A22", name: "柏瑞美國研究核心股票基金 (Acc)", ilas_platform: "AIA 卓达智悦2", asset_class: "股票", is_distributing: false, ret_3y_ann: 0.154, ret_5y_ann: 0.13, fee_pct: 1.5, quant_score: 88 }),
+      mk({ slug: "CG1_F", code: "CG1", aia_code: "CG1", name: "Capital Group 新視野環球股票 (Acc)", ilas_platform: "AIA 卓达智悦2", asset_class: "股票", is_distributing: false, ret_3y_ann: 0.125, ret_5y_ann: 0.10, fee_pct: 1.5, benchmark_code: "VT", quant_score: 86 }),
+      mk({ slug: "CG9_F", code: "CG9", aia_code: "CG9", name: "Capital Group 全球公司債 (Acc)", ilas_platform: "AIA 卓达智悦2", asset_class: "固定收益", is_distributing: false, twin_code: "Z29", ret_3y_ann: 0.044, ret_5y_ann: 0.025, fee_pct: 1.0, benchmark_code: "AGG", quant_score: 84 }),
+      mk({ slug: "W06_F", code: "W06", aia_code: "W06", name: "東方匯理美元短期債券 (Acc)", ilas_platform: "AIA 卓达智悦2", asset_class: "固定收益", is_distributing: false, twin_code: "Z36", ret_3y_ann: 0.048, ret_5y_ann: 0.032, fee_pct: 0.7, benchmark_code: "BIL", quant_score: 83 }),
+      mk({ slug: "Z01_F", code: "Z01", aia_code: "Z01", name: "惠理高息股票基金 (Dis)", ilas_platform: "AIA 卓达智悦2", asset_class: "股票", is_distributing: true, twin_code: "V02", div_yield_ttm: 0.0516, ret_3y_ann: 0.131, ret_5y_ann: 0.068, fee_pct: 1.5, benchmark_code: "2800.HK", quant_score: 82 }),
+      mk({ slug: "Z17_F", code: "Z17", aia_code: "Z17", name: "貝萊德系統分析環球股票高息基金 A6", ilas_platform: "AIA 卓达智悦2", asset_class: "股票", is_distributing: true, twin_code: "I17", div_yield_ttm: 0.082, ret_3y_ann: 0.135, ret_5y_ann: 0.087, fee_pct: 1.5, benchmark_code: "VT", quant_score: 85 }),
+      mk({ slug: "Z33_F", code: "Z33", aia_code: "Z33", name: "駿利亨德森平衡基金 A6m (Dis)", ilas_platform: "AIA 卓达智悦2", asset_class: "混合", is_distributing: true, twin_code: "R03", div_yield_ttm: 0.0734, ret_3y_ann: 0.102, ret_5y_ann: 0.08, fee_pct: 1.8, quant_score: 84 }),
+      mk({ slug: "Z03_F", code: "Z03", aia_code: "Z03", name: "摩根亞太入息基金 (每月派息)", ilas_platform: "AIA 卓达智悦2", asset_class: "混合", is_distributing: true, twin_code: "F14", div_yield_ttm: 0.0453, ret_3y_ann: 0.101, ret_5y_ann: 0.055, fee_pct: 1.5, quant_score: 83 }),
+      mk({ slug: "Z12_F", code: "Z12", aia_code: "Z12", name: "摩根環球債券收益基金 A (mth)", ilas_platform: "AIA 卓达智悦2", asset_class: "固定收益", is_distributing: true, twin_code: "F16", div_yield_ttm: 0.0624, ret_3y_ann: 0.05, ret_5y_ann: 0.02, fee_pct: 1.0, benchmark_code: "AGG", quant_score: 79 }),
+      mk({ slug: "Z36_F", code: "Z36", aia_code: "Z36", name: "東方匯理美元短期債券 MTD3 (Dis)", ilas_platform: "AIA 卓达智悦2", asset_class: "固定收益", is_distributing: true, twin_code: "W06", div_yield_ttm: 0.0551, ret_3y_ann: 0.04, ret_5y_ann: 0.025, fee_pct: 0.8, benchmark_code: "BIL", quant_score: 78 }),
+      // Traps that MUST be blocked
+      mk({ slug: "Z04_F", code: "Z04", aia_code: "Z04", name: "摩根中國股票高息 (每月派息)", ilas_platform: "AIA 卓达智悦2", asset_class: "股票", is_distributing: true, div_yield_ttm: 0.0975, ret_3y_ann: 0.044, ret_5y_ann: -0.017, fee_pct: 1.75, quant_score: 88 }),
+      mk({ slug: "Z15_F", code: "Z15", aia_code: "Z15", name: "霸菱環球高收益債券 G 美元分派", ilas_platform: "AIA 卓达智悦2", asset_class: "固定收益", is_distributing: true, div_yield_ttm: 0.1009, ret_3y_ann: 0.049, ret_5y_ann: 0.017, fee_pct: 1.5, benchmark_code: "HYG", quant_score: 87 }),
+      mk({ slug: "Z69_F", code: "Z69", aia_code: "Z69", name: "安本新興市場公司債券 Fixed MIncA", ilas_platform: "AIA 卓达智悦2", asset_class: "固定收益", is_distributing: true, div_yield_ttm: 0.0738, ret_3y_ann: 0.04, ret_5y_ann: 0.01, fee_pct: 3.18, tags: ["资本返还", "推荐选择"], benchmark_code: "HYG", quant_score: 89 }),
+    ];
+
+    const youngIlas = normalizeProfile({
+      age: 35,
+      horizon_years: 20,
+      primary_goal: "income",
+      risk_level: "balanced",
+      product_scope: "aia_tmp2",
+      ilp_planned: true,
+    });
+    const youngRes = buildCustomFundBaskets(aiaPool as any, youngIlas, getRiskEnvelope(youngIlas));
+    expect(youngRes.baskets[0].metrics.z_series_pct).toBeLessThanOrEqual(50);
+    for (const b of youngRes.baskets) {
+      const codes = b.holdings.map((h) => h.code);
+      expect(codes).not.toContain("Z04");
+      expect(codes).not.toContain("Z15");
+      expect(codes).not.toContain("Z69");
+    }
+
+    const midIlas = normalizeProfile({
+      age: 52,
+      horizon_years: 15,
+      primary_goal: "income",
+      risk_level: "balanced",
+      product_scope: "aia_tmp2",
+      ilp_planned: true,
+    });
+    const midRes = buildCustomFundBaskets(aiaPool as any, midIlas, getRiskEnvelope(midIlas));
+    expect(midRes.baskets[0].metrics.z_series_pct).toBeLessThanOrEqual(70);
+
+    const retiredIlas = normalizeProfile({
+      age: 68,
+      horizon_years: 10,
+      primary_goal: "retirement",
+      risk_level: "moderate_conservative",
+      product_scope: "aia_tmp2",
+      ilp_planned: true,
+    });
+    const retRes = buildCustomFundBaskets(aiaPool as any, retiredIlas, getRiskEnvelope(retiredIlas));
+    for (const b of retRes.baskets) {
+      const codes = b.holdings.map((h) => h.code);
+      expect(codes).not.toContain("Z04");
+      expect(codes).not.toContain("Z15");
+      expect(codes).not.toContain("Z69");
+    }
+
+    // Tactical pool & LLM guard must exclude severe ROC Z69/Z04
+    const tacPool = buildTacticalCandidatePool(aiaPool as any, youngIlas, [{ code: "A22" }], 14);
+    expect(tacPool.map((c) => c.code)).not.toContain("Z69");
+    expect(tacPool.map((c) => c.code)).not.toContain("Z04");
+
+    const { tacticalAdjustment } = extractAndNormalizeTacticalJson(
+      `正文\n\`\`\`json\n{\n  "tactical_summary_zh": "测试拦截严重ROC",\n  "adjusted_holdings": [\n    { "lab_id": "A22", "adjusted_weight_pct": 60 },\n    { "lab_id": "Z01", "adjusted_weight_pct": 20 },\n    { "lab_id": "Z69", "adjusted_weight_pct": 20 }\n  ],\n  "lab_directives": {}\n}\n\`\`\``,
+      youngIlas,
+      { universe_mode: "ilas", holdings: [{ lab_id: "A22", weight_pct: 60 }, { lab_id: "Z01", weight_pct: 40 }] },
+      [
+        {
+          slug: "Z69_F",
+          lab_id: "Z69",
+          code: "Z69",
+          name: "安本新興市場公司債",
+          asset_class: "固定收益",
+          sleeve: "bond",
+          core_role: "satellite",
+          homogeneity_cluster: "bond|EM_ASIA_BOND",
+          ilas_platform: "AIA 卓达智悦2",
+          currency: "USD",
+          fee_pct: 3.18,
+          alpha_3y: 0,
+          r2_3y: 0.5,
+          beta_3y: 0.5,
+          vol_3y: 0.08,
+          div_yield_ttm: 0.0738,
+          quant_grade: "B",
+          is_distributing: true,
+          roc_risk: "severe",
+          z_series_tier: "Z_AVOID_ROC_TRAP",
+          is_z_series: true,
+        },
+      ]
+    );
+    expect(tacticalAdjustment.adjusted_holdings.map((h) => h.lab_id)).not.toContain("Z69");
   });
 });

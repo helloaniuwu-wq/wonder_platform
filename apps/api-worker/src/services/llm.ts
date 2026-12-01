@@ -1,11 +1,13 @@
 import type { Env } from "../types";
 import {
+  getRiskEnvelope,
   hasUsEstateTaxConcern,
   isHkBrokerEligibleFund,
   isHkBrokerLowFeeEtf,
   isIlasFund,
   isIrelandOrLuxembourgEtf,
   isIrelandOrLuxembourgFund,
+  normalizeProfile,
   resolveBasketUniverseMode,
   type TacticalCandidateFund,
 } from "./advisoryEngine";
@@ -912,6 +914,10 @@ export function extractAndNormalizeTacticalJson(
     const isHkBrokerEtfOnly =
       !basketIsIlas && (profile?.product_scope === "hk_broker_etf" || Boolean(rec?.hk_broker_etf_only));
     const requireEuUcits = !basketIsIlas && !isHkBrokerEtfOnly && hasUsEstateTaxConcern(profile || {});
+    const incomePolicy = getRiskEnvelope(normalizeProfile(profile || {})).income_policy;
+    const blockSevereRocAdditions =
+      incomePolicy.active &&
+      (incomePolicy.principal_growth_need === "high" || incomePolicy.principal_growth_need === "moderate");
 
     const combined: CombinedEntry[] = baseHoldings.map((h, i) => {
       const keys = baseKeysPerHolding[i];
@@ -964,6 +970,12 @@ export function extractAndNormalizeTacticalJson(
       } else {
         if (isIlasFund(cand) !== basketIsIlas) continue;
         if (requireEuUcits && !isIrelandOrLuxembourgFund(cand)) continue;
+      }
+      if (
+        blockSevereRocAdditions &&
+        (cand.roc_risk === "severe" || cand.z_series_tier === "Z_AVOID_ROC_TRAP")
+      ) {
+        continue;
       }
       const rawW = Number(item?.adjusted_weight_pct);
       if (!Number.isFinite(rawW) || rawW <= 0) continue;

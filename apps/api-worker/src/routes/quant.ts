@@ -14,12 +14,16 @@ import {
 import { countBusinessDaysBetween } from "../services/quantWatchdog";
 import {
   buildTacticalCandidatePool,
+  evaluateDividendSustainability,
   getFundDomicile,
+  getRiskEnvelope,
   hasUsEstateTaxConcern,
   inferFundRole,
+  isAiaZSeriesFund,
   isEuropeanCategoryFund,
   isIlasFund,
   isIrelandOrLuxembourgFund,
+  normalizeProfile,
   recommendForClient,
   resolveBasketUniverseMode,
 } from "../services/advisoryEngine";
@@ -200,6 +204,7 @@ quantRouter.get("/funds", async (c) => {
   const onlyQueued = c.req.query("only_queued") === "true";
   const onlyAdminCore = c.req.query("only_admin_core") === "true";
   const distType = (c.req.query("dist_type") || "all").trim().toLowerCase();
+  const incomeQuality = (c.req.query("income_quality") || "all").trim().toLowerCase();
   const sortKey = (c.req.query("sort") || "quant_score").trim();
   const order = (c.req.query("order") || "desc").toLowerCase() === "asc" ? 1 : -1;
 
@@ -265,6 +270,21 @@ quantRouter.get("/funds", async (c) => {
       if (!r.is_distributing) return false;
     } else if (distType === "acc") {
       if (r.is_distributing) return false;
+    }
+    if (incomeQuality && incomeQuality !== "all") {
+      const ds = evaluateDividendSustainability(r);
+      if (incomeQuality === "sustainable_dist") {
+        if (!ds.is_distributing || ds.roc_risk !== "low") return false;
+      } else if (incomeQuality === "z_sustainable") {
+        if (
+          !isAiaZSeriesFund(r) ||
+          (ds.z_series_tier !== "Z_CORE_SUSTAINABLE" && ds.z_series_tier !== "Z_BALANCED_COVERED")
+        ) {
+          return false;
+        }
+      } else if (incomeQuality === "exclude_high_roc") {
+        if (ds.roc_risk === "high" || ds.roc_risk === "severe") return false;
+      }
     }
     if (q) {
       const hay = `${r.slug} ${r.code} ${r.aia_code || ""} ${r.isin || ""} ${r.yahoo_ticker || ""} ${r.name} ${r.manager || ""} ${r.tags.join(" ")} ${(r.admin_core_reasons || []).join(" ")} ${r.admin_core_note || ""}`.toLowerCase();
@@ -737,6 +757,7 @@ quantRouter.post("/recommend/explain", async (c) => {
     Array.isArray(rec.holdings) ? rec.holdings : [],
     14
   );
+  const incomePolicy = getRiskEnvelope(normalizeProfile(effectiveProfile)).income_policy;
 
   const holdingsSummary = Array.isArray(rec.holdings)
     ? rec.holdings
@@ -746,7 +767,7 @@ quantRouter.post("/recommend/explain", async (c) => {
               h.is_admin_core_pick
                 ? ` [⭐管理员核心推荐${Array.isArray(h.admin_core_reasons) && h.admin_core_reasons.length > 0 ? `(${h.admin_core_reasons.join("/")})` : "(投委会首选)"}]`
                 : ""
-            }: 权重 ${h.weight_pct || h.weight}%, 角色=${h.core_role === "satellite" ? "卫星" : "核心"}, 资产类型=${h.asset_class || "大类标的"}, 费率=${h.fee_pct != null ? `${h.fee_pct}%` : "N/A"}, Alpha=${h.alpha_3y != null ? `${(h.alpha_3y * 100).toFixed(2)}%` : "N/A"}, R²=${h.r2_3y != null ? h.r2_3y.toFixed(2) : "N/A"}, 逻辑: ${h.rationale_zh || h.rationale_en || "核心资产"}`
+            }: 权重 ${h.weight_pct || h.weight}%, 角色=${h.core_role === "satellite" ? "卫星" : "核心"}, 资产类型=${h.asset_class || "大类标的"}, 费率=${h.fee_pct != null ? `${h.fee_pct}%` : "N/A"}, Alpha=${h.alpha_3y != null ? `${(h.alpha_3y * 100).toFixed(2)}%` : "N/A"}, R²=${h.r2_3y != null ? h.r2_3y.toFixed(2) : "N/A"}${h.roc_risk && h.roc_risk !== "none" ? `, ROC风险=${h.roc_risk}(${h.dividend_sustainability_label_zh || ""})` : ""}${h.z_series_tier ? `, Z系列分级=${h.z_series_tier}` : ""}, 逻辑: ${h.rationale_zh || h.rationale_en || "核心资产"}`
         )
         .join("\n")
     : "暂无明细";
@@ -760,7 +781,7 @@ quantRouter.post("/recommend/explain", async (c) => {
                 cand.is_admin_core_pick
                   ? ` [⭐管理员核心推荐${Array.isArray(cand.admin_core_reasons) && cand.admin_core_reasons.length > 0 ? `(${cand.admin_core_reasons.join("/")})` : "(投委会首选)"}]`
                   : ""
-              }: 类别=${cand.asset_class}, 定位=${cand.core_role === "core" ? "核心" : "卫星"}, 税籍=${getFundDomicile(cand as any)}, 赛道=${cand.homogeneity_cluster}, 平台=${cand.ilas_platform || "全市场"}, 费率=${cand.fee_pct != null ? `${cand.fee_pct}%` : "N/A"}, Alpha=${cand.alpha_3y != null ? `${(cand.alpha_3y * 100).toFixed(2)}%` : "N/A"}, R²=${cand.r2_3y != null ? cand.r2_3y.toFixed(2) : "N/A"}, 股息=${cand.div_yield_ttm != null ? `${(cand.div_yield_ttm * 100).toFixed(1)}%` : "N/A"}, 评级=${cand.quant_grade || "N/A"}`
+              }: 类别=${cand.asset_class}, 定位=${cand.core_role === "core" ? "核心" : "卫星"}, 税籍=${getFundDomicile(cand as any)}, 赛道=${cand.homogeneity_cluster}, 平台=${cand.ilas_platform || "全市场"}, 费率=${cand.fee_pct != null ? `${cand.fee_pct}%` : "N/A"}, Alpha=${cand.alpha_3y != null ? `${(cand.alpha_3y * 100).toFixed(2)}%` : "N/A"}, R²=${cand.r2_3y != null ? cand.r2_3y.toFixed(2) : "N/A"}, 股息=${cand.div_yield_ttm != null ? `${(cand.div_yield_ttm * 100).toFixed(1)}%` : "N/A"}${cand.roc_risk && cand.roc_risk !== "none" ? `, ROC风险=${cand.roc_risk}` : ""}${cand.z_series_tier ? `, Z系列分级=${cand.z_series_tier}` : ""}, 评级=${cand.quant_grade || "N/A"}`
           )
           .join("\n")
       : "无额外候补基金（请基于原篮子标的调整权重）";
@@ -795,8 +816,19 @@ quantRouter.post("/recommend/explain", async (c) => {
           }`;
 
   const metricsSummary = rec.metrics
-    ? `预期3Y年化: ${rec.metrics.est_cagr_pct}%, 年化波动率: ${rec.metrics.est_vol_pct}%, 夏普比率: ${rec.metrics.est_sharpe}, 参考股息率: ${rec.metrics.est_div_yield_pct}%, 加权年费率: ${rec.metrics.weighted_fee_pct || 0}%`
+    ? `预期3Y年化: ${rec.metrics.est_cagr_pct}%, 年化波动率: ${rec.metrics.est_vol_pct}%, 夏普比率: ${rec.metrics.est_sharpe}, 参考股息率: ${rec.metrics.est_div_yield_pct}%, 加权年费率: ${rec.metrics.weighted_fee_pct || 0}%${rec.metrics.est_net_principal_growth_pct != null ? `, 净本金增长留存: ${rec.metrics.est_net_principal_growth_pct}%` : ""}`
     : "未提供汇总指标";
+
+  const incomePolicyBlock = incomePolicy.active
+    ? `\n【派息率适配、本金增长与 ROC / Z 系列可持续性约束】
+- 生命周期阶段与年龄校准: ${incomePolicy.effective_age}岁（${incomePolicy.lifecycle_label_zh}），远期本金增长需要=${incomePolicy.principal_growth_label_zh}
+- 适龄可持续组合派息区间: ${incomePolicy.target_yield_min_pct.toFixed(1)}%–${incomePolicy.target_yield_max_pct.toFixed(1)}%（建议锚定 ≈${incomePolicy.recommended_yield_pct.toFixed(1)}%，单只派息上限 ≤${incomePolicy.single_fund_yield_cap_pct.toFixed(1)}%）
+- ROC 防蚀本原则: 严禁盲目追高超过底层总回报能力的高派息基金（尤其含资本返还 ROC 条款的高息债/高费率备兑/长期负回报高息类），确保「估算总回报 ≥ 派息率 + 通胀/保单年费缓冲」；${
+        isIlasMode
+          ? `\n- 投连险 Z 系列可持续配置法: ${incomePolicy.ilas_z_strategy_zh}`
+          : ""
+      }${incomePolicy.yield_warning_zh ? `\n- ⚠️ 诉求纠偏提示: ${incomePolicy.yield_warning_zh}` : ""}`
+    : "";
 
   const prompt = `请作为买方量化首席投资顾问，为以下客户及为其匹配的资产组合出具一份专业、客观中立的投资配置分析与归因报告。
 
@@ -830,12 +862,14 @@ ${holdingsSummary}
 
 【同平台候补基金白名单池（如客户特殊诉求或宏观对冲需要替换/新增标的，可直接选用池内真实代码，严禁编造池外代码）】
 ${candidatePoolBlock}
+${incomePolicyBlock}
 
 ${macroBlock}
 
 【配置原则与报告输出要求】
 1. 严格遵循「核心—卫星」配置原则（核心资产 ≥ 70% 承担广泛高质量 Beta 压舱，仅限全球/发达/美股大盘宽基与全球/美股红利高股息、主权国债/全球及美元投资级综合债、短债/货币现金与经典股债平衡；高收益债、新兴市场/亚洲/单一非美国家资产、可转债/优先证券、期权备兑及行业主题资产一律只能归为卫星资产，且卫星合计 ≤ 30%），并审视同质性、费率与指数贴合度/Alpha 效率；凡标注「⭐管理员核心推荐」的标的均为投委会严选核心池标的，在符合平台隔离、美国遗产税与客户风险上限前提下应优先保留并维持较高权重；
-2. 完全基于上方实时宏观数据客观判断所处利率与估值周期，禁止套用刻板预设观点；任何偏离或换基建议必须附带明确的**退出/复位条件**。
+2. 若客户处于派息/退休诉求，请在第二章与第三章显式审计派息可持续性、NAV 净值留存（防 ROC 资本返还蚀本）与客户年龄/远期本金增长诉求的匹配度（投连险组合需评估可持续 Z 系列与累积核心哑铃配比）；
+3. 完全基于上方实时宏观数据客观判断所处利率与估值周期，禁止套用刻板预设观点；任何偏离或换基建议必须附带明确的**退出/复位条件**。
 请使用规范清晰的 Markdown 格式输出，包含以下章节结构：
 ### 一、宏观利率与市场估值时钟研判（基于当期利率、利差、ERP 与大宗商品数据的中性客观研判）
 ### 二、客户画像与个性化诉求深度响应（结合客户补充背景、税务/开支/久期/外部资产敞口精准分析）

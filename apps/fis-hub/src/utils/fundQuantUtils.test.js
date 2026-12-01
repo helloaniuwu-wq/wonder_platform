@@ -4,14 +4,18 @@ import {
   buildPortfolioDriftRows,
   collectAvailableFundTags,
   collectAvailableManagers,
+  computeClientIncomeGuidance,
+  evaluateFundDividendSustainability,
   filterAndSortFunds,
   fmtNum,
   fmtPct,
   fmtSignedPct,
   getFundDomicile,
+  getFundEffectiveTags,
   gradeMeta,
   inferFundRole,
   inferFundRegion,
+  isAiaZSeriesFund,
   normalizeManagerName,
   resolveFundTwins,
   tierMeta,
@@ -150,5 +154,96 @@ describe('fundQuantUtils', () => {
     expect(canViewInternalWarnings({ role: 'premium' })).toBe(false);
     expect(canViewInternalWarnings({ role: 'advisor' })).toBe(true);
     expect(canViewInternalWarnings({ role: 'admin' })).toBe(true);
+  });
+
+  it('evaluates dividend sustainability, Z-series tiers, incomeQuality filters, and client income guidance', () => {
+    const funds = [
+      {
+        slug: 'Z03_F',
+        code: 'Z03',
+        aia_code: 'Z03',
+        name: '摩根亞太入息基金',
+        ilas_platform: 'AIA 卓达智悦2',
+        asset_class: '混合',
+        currency: 'USD',
+        is_distributing: true,
+        div_yield_ttm: 0.0453,
+        ret_3y_ann: 0.101,
+        ret_5y_ann: 0.055,
+        quant_score: 85,
+        tags: [],
+      },
+      {
+        slug: 'Z07_F',
+        code: 'Z07',
+        aia_code: 'Z07',
+        name: 'Allianz Income and Growth AM',
+        ilas_platform: 'AIA 卓达智悦2',
+        asset_class: '混合',
+        currency: 'USD',
+        is_distributing: true,
+        div_yield_ttm: 0.0865,
+        ret_3y_ann: -0.053,
+        ret_5y_ann: -0.036,
+        quant_score: 80,
+        tags: ['非推荐选择'],
+      },
+      {
+        slug: 'US_SCHD',
+        code: 'SCHD',
+        name: 'Schwab US Dividend Equity ETF',
+        ilas_platform: '非投连险-美股分红型ETF',
+        asset_class: '股票',
+        currency: 'USD',
+        is_distributing: true,
+        div_yield_ttm: 0.036,
+        ret_3y_ann: 0.09,
+        ret_5y_ann: 0.1,
+        quant_score: 90,
+        tags: [],
+      },
+      {
+        slug: 'BD_PTY',
+        code: 'PTY',
+        name: 'PIMCO Corporate & Income Opportunity',
+        ilas_platform: '非投连险-分红型基金',
+        asset_class: '固定收益',
+        currency: 'USD',
+        is_distributing: true,
+        div_yield_ttm: 0.1374,
+        ret_3y_ann: 0.015,
+        ret_5y_ann: -0.001,
+        quant_score: 75,
+        tags: [],
+      },
+    ];
+
+    expect(isAiaZSeriesFund(funds[0])).toBe(true);
+    expect(isAiaZSeriesFund(funds[2])).toBe(false);
+
+    expect(evaluateFundDividendSustainability(funds[0]).z_series_tier).toBe('Z_CORE_SUSTAINABLE');
+    expect(evaluateFundDividendSustainability(funds[1]).z_series_tier).toBe('Z_AVOID_ROC_TRAP');
+    expect(evaluateFundDividendSustainability(funds[2]).roc_risk).toBe('low');
+    expect(evaluateFundDividendSustainability(funds[3]).roc_risk).toBe('severe');
+
+    expect(getFundEffectiveTags(funds[0])).toContain('可持续派息');
+    expect(getFundEffectiveTags(funds[0])).toContain('可持续Z系列');
+
+    expect(filterAndSortFunds(funds, { incomeQuality: 'z_sustainable' }).map((f) => f.code)).toEqual(['Z03']);
+    expect(filterAndSortFunds(funds, { incomeQuality: 'sustainable_dist' }).map((f) => f.code)).toEqual(['SCHD', 'Z03']);
+    expect(filterAndSortFunds(funds, { incomeQuality: 'exclude_high_roc' }).map((f) => f.code)).toEqual(['SCHD', 'Z03']);
+
+    const youngGuide = computeClientIncomeGuidance({
+      age: 35,
+      horizonYears: 20,
+      primaryGoal: 'income',
+      targetYieldPct: '8',
+      ilpPlanned: true,
+    });
+    expect(youngGuide.active).toBe(true);
+    expect(youngGuide.overRequested).toBe(true);
+    expect(youngGuide.targetYieldMaxPct).toBe(4.0);
+    expect(youngGuide.ilasZSeriesCapPct).toBe(60);
+    expect(youngGuide.warningZh).toContain('ROC');
   });
 });

@@ -6,7 +6,7 @@ import {
   X, Plus, Check, Zap, GitCompare, AlertTriangle, Layers, ExternalLink, Info, ArrowLeft, ChevronLeft, ChevronRight, RefreshCw, BookOpen, BookmarkPlus, BookmarkCheck, Sparkles, Download, Star,
 } from 'lucide-react';
 import { authHeaders, canViewInternalWarnings } from '../utils/auth';
-import { fmtNum, fmtPct, fmtSignedPct, gradeMeta, inferFundRole, resolveFundTwins, tierMeta } from '../utils/fundQuantUtils';
+import { evaluateFundDividendSustainability, fmtNum, fmtPct, fmtSignedPct, gradeMeta, inferFundRole, resolveFundTwins, tierMeta } from '../utils/fundQuantUtils';
 import { buildFundExternalLinks } from '../utils/fundLinks';
 import { buildSingleFundSopPrompt, copyAndDownloadSopPrompt } from '../utils/sopPromptBuilder';
 import { useLang } from '../i18n/langCore';
@@ -165,6 +165,7 @@ const FundDetailDrawer = ({
   const gMeta = gradeMeta(fund?.quant_grade);
   const tMeta = tierMeta(fund?.data_tier, lang);
   const roleKind = fund ? inferFundRole(fund) : 'satellite';
+  const divSustainability = fund?.is_distributing ? evaluateFundDividendSustainability(fund) : null;
   const points = navData?.points || [];
   const externalLinks = buildFundExternalLinks(fund, lang);
   const fallbackSummary = fund
@@ -481,6 +482,69 @@ const FundDetailDrawer = ({
           <div style={{ marginTop: '12px', padding: '10px 12px', borderRadius: '6px', background: 'var(--warning-bg)', border: '1px solid var(--warning)', color: 'var(--warning)', fontSize: '0.8rem', display: 'flex', gap: '8px', alignItems: 'center' }}>
             <AlertTriangle size={15} />
             <span>{lang === 'en' ? 'Data note:' : '数据提示：'} {fund.anomalies.join(' ; ')}</span>
+          </div>
+        )}
+
+        {divSustainability && (
+          <div
+            style={{
+              marginTop: '12px',
+              padding: '10px 14px',
+              borderRadius: '8px',
+              background: divSustainability.bg,
+              border: `1px solid ${divSustainability.color}`,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '6px',
+              fontSize: '0.78rem',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+              <strong style={{ color: divSustainability.color }}>
+                {lang === 'en' ? 'Dividend Sustainability & ROC Diagnosis' : '派息可持续性与 ROC 侵蚀诊断'} · {lang === 'en' ? divSustainability.label_en : divSustainability.label_zh}
+              </strong>
+              <span style={{ fontFamily: 'var(--font-mono)', fontWeight: 700, color: 'var(--text-primary)' }}>
+                {lang === 'en'
+                  ? `Score ${divSustainability.sustainability_score}/100`
+                  : `可持续分 ${divSustainability.sustainability_score}/100`}
+              </span>
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '14px', fontFamily: 'var(--font-mono)', color: 'var(--text-secondary)' }}>
+              <span>
+                {lang === 'en' ? 'TTM Yield' : 'TTM 派息率'}: <strong>{divSustainability.div_yield_pct != null ? `${divSustainability.div_yield_pct}%` : '—'}</strong>
+              </span>
+              <span>
+                {lang === 'en' ? 'Est. Total Return' : '保守总回报估算'}: <strong>{divSustainability.est_total_return_pct != null ? `${divSustainability.est_total_return_pct}%` : '—'}</strong>
+              </span>
+              <span>
+                {lang === 'en' ? 'Net Principal Growth' : '净本金留存'}:{' '}
+                <strong style={{ color: (divSustainability.net_principal_growth_pct ?? 0) >= 0 ? 'var(--success)' : 'var(--danger)' }}>
+                  {divSustainability.net_principal_growth_pct != null
+                    ? `${divSustainability.net_principal_growth_pct >= 0 ? '+' : ''}${divSustainability.net_principal_growth_pct}%`
+                    : '—'}
+                </strong>
+              </span>
+              {divSustainability.ilas_net_margin_pct != null && (
+                <span>
+                  {lang === 'en' ? 'Post-ILAS Margin' : '扣投连险年费净余量'}:{' '}
+                  <strong style={{ color: divSustainability.ilas_net_margin_pct >= 0 ? 'var(--success)' : '#d97706' }}>
+                    {divSustainability.ilas_net_margin_pct >= 0 ? '+' : ''}{divSustainability.ilas_net_margin_pct}%
+                  </strong>
+                </span>
+              )}
+              {divSustainability.z_series_tier && (
+                <span>
+                  {lang === 'en' ? 'Z-Series Tier' : 'Z 系列分级'}: <strong>{divSustainability.z_series_tier}</strong>
+                </span>
+              )}
+            </div>
+            {twins.length > 0 && (
+              <div style={{ fontSize: '0.73rem', color: 'var(--text-secondary)' }}>
+                {lang === 'en'
+                  ? `Tip: For clients needing long-term principal growth or ILAS barbell pairing, compare with accumulating twin ${twins[0].aia_code || twins[0].code}.`
+                  : `配置提示：若客户处于青壮年/远期本金增长诉求高，可用「累积核心 + 可持续派息」哑铃组合，或切换对比孪生累积份额 ${twins[0].aia_code || twins[0].code}。`}
+              </div>
+            )}
           </div>
         )}
       </div>

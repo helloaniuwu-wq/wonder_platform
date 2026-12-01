@@ -71,6 +71,8 @@ const PINNED_TAG_ORDER = [
   '免美遗产税',
   'UCITS/欧基',
   '高股息/红利',
+  '可持续派息',
+  '可持续Z系列',
   '低费率(≤0.3%)',
   '标普500/美股宽基',
   '科技/纳指成长',
@@ -460,8 +462,384 @@ export function getFundEffectiveTags(r) {
   if (rawTags.some((t) => /ESG|可持续/i.test(t)) || /\bESG\b|可持续|Sustainable/i.test(name)) {
     add('ESG可持续');
   }
+  const ds = evaluateFundDividendSustainability(r);
+  if (ds.is_distributing && ds.roc_risk === 'low') {
+    add('可持续派息');
+  }
+  if (ds.is_z_series && (ds.z_series_tier === 'Z_CORE_SUSTAINABLE' || ds.z_series_tier === 'Z_BALANCED_COVERED')) {
+    add('可持续Z系列');
+  }
 
   return out;
+}
+
+const CAPITAL_RETURN_CODES = new Set([
+  'PTY', 'PCN', 'JPC', 'BTZ', 'BDJ', 'FLC', 'EFR', 'DNP', 'UTF', 'JEPI', 'JEPQ', 'DIVO', 'IDVO',
+]);
+
+function clampNum(val, min, max) {
+  return Math.max(min, Math.min(max, val));
+}
+
+export function isAiaZSeriesFund(r) {
+  if (!isIlasPlatform(r)) return false;
+  const code = String(r?.aia_code || r?.code || '').trim().toUpperCase();
+  return /^Z[0-9A-Z]{1,3}$/.test(code);
+}
+
+function classifyUiSleeveAndCluster(r) {
+  const ac = String(r?.asset_class || '').toLowerCase();
+  const text = `${r?.code || ''} ${r?.aia_code || ''} ${r?.name || ''} ${r?.name_en || ''} ${r?.ilas_platform || ''} ${r?.benchmark_code || ''}`.toLowerCase();
+  let sleeve = 'equity';
+  if (ac.includes('多元') || ac.includes('混合') || ac.includes('平衡') || ac.includes('商品') || ac.includes('黄金') || ac.includes('multi') || ac.includes('balanced')) {
+    sleeve = 'other';
+  } else if (ac.includes('固') || ac.includes('债') || ac.includes('货币') || ac.includes('票据') || ac.includes('bond') || ac.includes('fixed') || ac.includes('cash') || ac.includes('treasury')) {
+    sleeve = 'bond';
+  } else if (!ac.includes('股') && !ac.includes('权益') && !ac.includes('equity') && !ac.includes('stock')) {
+    if (/bond|treasury|t-bill|fixed income|债|货币/.test(text)) sleeve = 'bond';
+  }
+
+  let cluster = 'equity|GLOBAL_BROAD';
+  if (sleeve === 'bond') {
+    if (r?.benchmark_code === 'BIL' || /货币|现金|t-bill|国库券|短债|短期债|极短期|0-1yr|1-3yr|short|ultra|bil|sgov|shy|bsv|csh2|ib01|ib0d|ibtu|ibta|ibts|idbt|boxx|m13|b01|w06/i.test(text)) {
+      cluster = 'bond|SHORT_CASH';
+    } else if (/优先|preferred|pc4|zp4/i.test(text)) {
+      cluster = 'bond|PREFERRED';
+    } else if (/新兴|emerging|亚洲债|asian.*bond|中国债|china.*bond|c03|c09|z69|j07|i27|z22/i.test(text)) {
+      cluster = 'bond|EM_ASIA_BOND';
+    } else if (r?.benchmark_code === 'HYG' || /高收益|high yield|hyg|ihyu|i28|g16|m10|z08|credit allocation/i.test(text)) {
+      cluster = 'bond|HY_CREDIT';
+    } else if (/超长期|长期|20\+y|20y|tlt|dtla|idtl|long treasury/i.test(text)) {
+      cluster = 'bond|LONG_TREASURY';
+    } else {
+      cluster = 'bond|IG_CORE';
+    }
+  } else if (sleeve === 'other') {
+    cluster = 'other|MULTI_ASSET';
+  }
+  return { sleeve, cluster };
+}
+
+export function evaluateFundDividendSustainability(r) {
+  const isZ = isAiaZSeriesFund(r);
+  const rawYield =
+    r?.div_yield_ttm != null && Number.isFinite(Number(r.div_yield_ttm))
+      ? Number(r.div_yield_ttm)
+      : r?.yield_pct != null && Number.isFinite(Number(r.yield_pct))
+        ? Number(r.yield_pct) / 100
+        : null;
+
+  if (!r?.is_distributing && (rawYield == null || rawYield <= 0)) {
+    return {
+      is_distributing: false,
+      is_z_series: isZ,
+      is_capital_return_clause: false,
+      div_yield_pct: rawYield != null ? Math.round(rawYield * 1000) / 10 : null,
+      est_total_return_pct: null,
+      net_principal_growth_pct: null,
+      ilas_net_margin_pct: null,
+      coverage_ratio: null,
+      roc_risk: 'none',
+      sustainability_score: 85,
+      z_series_tier: null,
+      label_zh: '累积复利',
+      label_en: 'Accumulating',
+      short_zh: '累积',
+      short_en: 'Acc',
+      color: 'var(--text-muted)',
+      bg: 'var(--surface-subtle)',
+    };
+  }
+
+  const codeUp = String(r?.aia_code || r?.code || '').trim().toUpperCase().replace(/\.[A-Z]+$/, '');
+  const tags = Array.isArray(r?.tags) ? r.tags : [];
+  const nameText = `${r?.name || ''} ${r?.name_en || ''} ${tags.join(' ')}`;
+  const effDy = rawYield != null && rawYield > 0 ? rawYield : 0.04;
+
+  const hasRocTag = tags.includes('资本返还') || tags.includes('资本返还派息');
+  const hasNonRec = tags.includes('非推荐选择');
+  const isCapitalReturnClause =
+    isZ ||
+    hasRocTag ||
+    CAPITAL_RETURN_CODES.has(codeUp) ||
+    /\b(ADC|MF2|MTD3|AMg|AM2|AM|A6m?|A8|Bfdm|RDM|Fixed MIncA|Income Plus|dirc)\b|特色派息|加速派息|添利|备兑|備兌|covered\s*call|enhanced\s*dividend/i.test(nameText) ||
+    effDy >= 0.065;
+
+  const { sleeve, cluster } = classifyUiSleeveAndCluster(r);
+  const isCoveredCall = /备兑|備兌|covered\s*call|enhanced\s*dividend|JEPI|JEPQ|DIVO|IDVO|BDJ|Z17|Z37/i.test(`${codeUp} ${nameText}`);
+
+  let structuralReturnCap = 0.082;
+  if (cluster === 'bond|SHORT_CASH' || r?.asset_class === '货币基金') structuralReturnCap = 0.042;
+  else if (cluster === 'bond|IG_CORE' || cluster === 'bond|LONG_TREASURY') structuralReturnCap = 0.048;
+  else if (sleeve === 'bond') structuralReturnCap = 0.062;
+  else if (sleeve === 'other' || r?.asset_class === '混合') structuralReturnCap = 0.072;
+  else if (isCoveredCall) structuralReturnCap = 0.085;
+
+  if (String(r?.currency || '').toUpperCase() === 'CNY' && (/對沖|对冲|hedged|rmb/i.test(nameText) || isZ)) {
+    structuralReturnCap -= 0.02;
+  }
+
+  let histRet = null;
+  if (r?.ret_3y_ann != null && r?.ret_5y_ann != null) {
+    histRet = 0.45 * Number(r.ret_3y_ann) + 0.55 * Number(r.ret_5y_ann);
+  } else if (r?.ret_3y_ann != null) {
+    histRet = Number(r.ret_3y_ann);
+  } else if (r?.ret_1y != null) {
+    histRet = Math.min(Number(r.ret_1y), structuralReturnCap);
+  }
+
+  const estTotalReturn = histRet != null ? Math.min(histRet, structuralReturnCap + 0.025) : structuralReturnCap;
+  const netGrowth = estTotalReturn - effDy;
+  const coverageRatio = effDy > 0 ? estTotalReturn / effDy : null;
+  const ilasNetMargin = isIlasPlatform(r) ? netGrowth - 0.012 : null;
+
+  let rocRisk;
+  if (!isCapitalReturnClause && effDy <= 0.062) {
+    const recentRet = r?.ret_3y_ann != null ? Number(r.ret_3y_ann) : estTotalReturn;
+    if (recentRet >= effDy - 0.018) rocRisk = 'low';
+    else if (recentRet >= effDy - 0.035) rocRisk = 'moderate';
+    else rocRisk = 'high';
+  } else {
+    const highFee = (r?.fee_pct ?? 0) >= 2.5;
+    const neg5yHighYield = r?.ret_5y_ann != null && Number(r.ret_5y_ann) < 0 && effDy >= 0.05;
+    if (
+      netGrowth <= -0.035 ||
+      neg5yHighYield ||
+      hasNonRec ||
+      (hasRocTag && effDy >= 0.075 && (histRet == null || netGrowth < -0.015)) ||
+      (hasRocTag && highFee)
+    ) {
+      rocRisk = 'severe';
+    } else if (
+      netGrowth <= -0.02 ||
+      (hasRocTag && (netGrowth < -0.005 || effDy >= 0.08)) ||
+      (effDy >= 0.09 && netGrowth < 0.005)
+    ) {
+      rocRisk = 'high';
+    } else if (netGrowth < 0.002 || (hasRocTag && effDy >= 0.05) || (effDy >= 0.075 && histRet == null)) {
+      rocRisk = 'moderate';
+    } else {
+      rocRisk = 'low';
+    }
+  }
+
+  const rocPenalty = rocRisk === 'severe' ? 45 : rocRisk === 'high' ? 28 : rocRisk === 'moderate' ? 12 : 0;
+  const roleBonus = inferFundRole(r) === 'core' ? 5 : 0;
+  const missingHistPenalty = histRet == null && effDy >= 0.06 ? 6 : 0;
+  const highFeePenalty = (r?.fee_pct ?? 0) >= 2.0 ? 6 : 0;
+  const sustainabilityScore = Math.round(
+    clampNum(72 + clampNum(netGrowth * 350, -35, 22) - rocPenalty - missingHistPenalty - highFeePenalty + roleBonus, 5, 98)
+  );
+
+  let zSeriesTier = null;
+  if (isZ) {
+    if (rocRisk === 'severe' || rocRisk === 'high') zSeriesTier = 'Z_AVOID_ROC_TRAP';
+    else if (rocRisk === 'moderate' || sustainabilityScore < 55) zSeriesTier = 'Z_WATCH_MILD_ROC';
+    else if (
+      rocRisk === 'low' &&
+      netGrowth >= 0.005 &&
+      (effDy <= 0.078 || (inferFundRole(r) === 'core' && (coverageRatio ?? 0) >= 1.25 && effDy <= 0.078)) &&
+      sustainabilityScore >= 70
+    ) {
+      zSeriesTier = 'Z_CORE_SUSTAINABLE';
+    } else {
+      zSeriesTier = 'Z_BALANCED_COVERED';
+    }
+  }
+
+  let label_zh;
+  let label_en;
+  let short_zh;
+  let short_en;
+  let color = 'var(--success)';
+  let bg = 'rgba(16, 185, 129, 0.12)';
+
+  if (isZ) {
+    if (zSeriesTier === 'Z_CORE_SUSTAINABLE') {
+      label_zh = '可持续Z优选';
+      label_en = 'Sustainable Z-Core';
+      short_zh = 'Z优选';
+      short_en = 'Z-Core';
+    } else if (zSeriesTier === 'Z_BALANCED_COVERED') {
+      label_zh = '高息覆盖Z(留意上限)';
+      label_en = 'Covered High-Yield Z';
+      short_zh = 'Z覆盖';
+      short_en = 'Z-Cov';
+      color = 'var(--info)';
+      bg = 'rgba(59, 130, 246, 0.12)';
+    } else if (zSeriesTier === 'Z_WATCH_MILD_ROC') {
+      label_zh = '温和ROC·限仓Z';
+      label_en = 'Mild ROC Z (Capped)';
+      short_zh = '温和ROC';
+      short_en = 'Mild ROC';
+      color = '#d97706';
+      bg = 'rgba(245, 158, 11, 0.14)';
+    } else {
+      label_zh = '高ROC侵蚀·规避Z';
+      label_en = 'High ROC Erosion Z';
+      short_zh = '高ROC';
+      short_en = 'High ROC';
+      color = 'var(--danger)';
+      bg = 'rgba(239, 68, 68, 0.12)';
+    }
+  } else if (rocRisk === 'low') {
+    label_zh = '可持续派息';
+    label_en = 'Sustainable Yield';
+    short_zh = '可持续';
+    short_en = 'Sust.';
+  } else if (rocRisk === 'moderate') {
+    label_zh = '温和ROC提示';
+    label_en = 'Mild ROC Watch';
+    short_zh = '温和ROC';
+    short_en = 'Mild ROC';
+    color = '#d97706';
+    bg = 'rgba(245, 158, 11, 0.14)';
+  } else if (rocRisk === 'high') {
+    label_zh = '偏高ROC风险';
+    label_en = 'High ROC Risk';
+    short_zh = '偏高ROC';
+    short_en = 'High ROC';
+    color = 'var(--danger)';
+    bg = 'rgba(239, 68, 68, 0.12)';
+  } else {
+    label_zh = '严重ROC侵蚀';
+    label_en = 'Severe ROC Erosion';
+    short_zh = '严重ROC';
+    short_en = 'Sev. ROC';
+    color = 'var(--danger)';
+    bg = 'rgba(239, 68, 68, 0.14)';
+  }
+
+  return {
+    is_distributing: true,
+    is_z_series: isZ,
+    is_capital_return_clause: isCapitalReturnClause,
+    div_yield_pct: rawYield != null ? Math.round(rawYield * 1000) / 10 : null,
+    est_total_return_pct: Math.round(estTotalReturn * 1000) / 10,
+    net_principal_growth_pct: Math.round(netGrowth * 1000) / 10,
+    ilas_net_margin_pct: ilasNetMargin != null ? Math.round(ilasNetMargin * 1000) / 10 : null,
+    coverage_ratio: coverageRatio != null ? Math.round(coverageRatio * 100) / 100 : null,
+    roc_risk: rocRisk,
+    sustainability_score: sustainabilityScore,
+    z_series_tier: zSeriesTier,
+    label_zh,
+    label_en,
+    short_zh,
+    short_en,
+    color,
+    bg,
+  };
+}
+
+export function computeClientIncomeGuidance({
+  age,
+  horizonYears = 10,
+  primaryGoal = 'balanced',
+  targetYieldPct = null,
+  annualWithdrawal = null,
+  initialCapital = 500000,
+  ilpPlanned = false,
+  principalGrowthPriority = 'auto',
+} = {}) {
+  const parsedAge = age !== '' && age != null && Number.isFinite(Number(age)) ? clampNum(Math.round(Number(age)), 18, 95) : null;
+  const h = clampNum(Math.round(Number(horizonYears || 10)), 1, 40);
+  const cap = Math.max(1000, Number(initialCapital || 500000));
+  const wRate = Number(annualWithdrawal || 0) > 0 ? Math.round((Number(annualWithdrawal) / cap) * 1000) / 10 : 0;
+  const reqYield = targetYieldPct !== '' && targetYieldPct != null && Number(targetYieldPct) > 0
+    ? Number(targetYieldPct)
+    : wRate >= 2.0
+      ? wRate
+      : null;
+
+  const active =
+    primaryGoal === 'income' ||
+    primaryGoal === 'retirement' ||
+    (reqYield != null && reqYield >= 2.0) ||
+    wRate >= 2.0;
+
+  const effectiveAge = parsedAge ?? (h >= 18 ? 38 : h >= 12 ? 48 : h >= 7 ? 58 : 68);
+  let stage;
+  if (principalGrowthPriority === 'high') stage = 'young_growth_income';
+  else if (principalGrowthPriority === 'balanced') stage = 'midlife_balanced_income';
+  else if (principalGrowthPriority === 'cashflow_first') stage = 'senior_cashflow_priority';
+  else if (effectiveAge < 45 || (effectiveAge < 52 && h >= 18)) stage = 'young_growth_income';
+  else if (effectiveAge < 60 || (effectiveAge < 65 && h >= 12)) stage = 'midlife_balanced_income';
+  else if (effectiveAge >= 72 || (h <= 7 && wRate >= 4.5)) stage = 'senior_cashflow_priority';
+  else stage = 'retirement_sustainable_income';
+
+  const specs = {
+    young_growth_income: {
+      zh: '青壮年长期复利期',
+      en: 'Young Accumulation + Income',
+      needZh: '高（远期抗通胀增值优先）',
+      needEn: 'High (Long-term growth first)',
+      minY: 2.0,
+      maxY: 4.0,
+      midY: 3.0,
+      zCap: reqYield != null && reqYield >= 5.5 ? 60 : 50,
+    },
+    midlife_balanced_income: {
+      zh: '中年稳健过渡期',
+      en: 'Midlife Balanced Income',
+      needZh: '中高（本金增值与派息并重）',
+      needEn: 'Moderate (Balance growth & income)',
+      minY: 3.0,
+      maxY: 5.0,
+      midY: 4.0,
+      zCap: reqYield != null && reqYield >= 5.5 ? 80 : 70,
+    },
+    retirement_sustainable_income: {
+      zh: '临近/标准退休期',
+      en: 'Retirement Sustainable Income',
+      needZh: '保值（防 ROC 蚀本优先）',
+      needEn: 'Preserve (Prevent ROC erosion)',
+      minY: 4.0,
+      maxY: 6.0,
+      midY: 5.0,
+      zCap: primaryGoal === 'income' || wRate >= 4.0 ? 100 : 90,
+    },
+    senior_cashflow_priority: {
+      zh: '高龄/高现流提领期',
+      en: 'Senior Cashflow Priority',
+      needZh: '低（现金流稳定优先，控严重蚀本）',
+      needEn: 'Low (Cashflow priority, avoid severe ROC)',
+      minY: 4.5,
+      maxY: 7.0,
+      midY: 5.8,
+      zCap: 100,
+    },
+  };
+  const s = specs[stage];
+  const overRequested = reqYield != null && reqYield > s.maxY;
+  const recommendedYield = overRequested
+    ? Math.min(reqYield, Math.round((s.maxY + 0.5) * 10) / 10)
+    : reqYield != null
+      ? Math.round(clampNum(reqYield, s.minY * 0.75, s.maxY) * 10) / 10
+      : s.midY;
+
+  return {
+    active,
+    effectiveAge,
+    ageInferred: parsedAge == null,
+    lifecycleStage: stage,
+    lifecycleLabelZh: s.zh,
+    lifecycleLabelEn: s.en,
+    principalGrowthLabelZh: s.needZh,
+    principalGrowthLabelEn: s.needEn,
+    targetYieldMinPct: s.minY,
+    targetYieldMaxPct: s.maxY,
+    recommendedYieldPct: recommendedYield,
+    clientRequestedYieldPct: reqYield,
+    ilasZSeriesCapPct: s.zCap,
+    ilpPlanned: Boolean(ilpPlanned),
+    overRequested,
+    warningZh: overRequested
+      ? `期望派息率 ${reqYield.toFixed(1)}% 高于 ${effectiveAge}岁（${s.zh}）的可持续派息带 ${s.minY.toFixed(1)}%–${s.maxY.toFixed(1)}%，强行追高易发生 ROC 资本返还蚀本；推荐引擎将控制高 ROC 陷阱并锚定 ≤${recommendedYield.toFixed(1)}%。`
+      : null,
+    warningEn: overRequested
+      ? `Requested ${reqYield.toFixed(1)}% yield exceeds sustainable band (${s.minY.toFixed(1)}%–${s.maxY.toFixed(1)}%) for age ${effectiveAge}, risking ROC erosion. Engine anchors <=${recommendedYield.toFixed(1)}%.`
+      : null,
+  };
 }
 
 export function collectAvailableFundTags(items = [], activeSelectedTags = []) {
@@ -491,6 +869,7 @@ export function filterAndSortFunds(items = [], filters = {}) {
     region = 'all',
     manager = 'all',
     distType = 'all',
+    incomeQuality = 'all',
     role = 'all',
     currency = 'all',
     tags = [],
@@ -547,6 +926,22 @@ export function filterAndSortFunds(items = [], filters = {}) {
       if (!r.is_distributing) return false;
     } else if (distType === 'acc') {
       if (r.is_distributing) return false;
+    }
+
+    if (incomeQuality && incomeQuality !== 'all') {
+      const ds = evaluateFundDividendSustainability(r);
+      if (incomeQuality === 'sustainable_dist') {
+        if (!ds.is_distributing || ds.roc_risk !== 'low') return false;
+      } else if (incomeQuality === 'z_sustainable') {
+        if (
+          !ds.is_z_series ||
+          (ds.z_series_tier !== 'Z_CORE_SUSTAINABLE' && ds.z_series_tier !== 'Z_BALANCED_COVERED')
+        ) {
+          return false;
+        }
+      } else if (incomeQuality === 'exclude_high_roc') {
+        if (ds.roc_risk === 'high' || ds.roc_risk === 'severe') return false;
+      }
     }
 
     if (role === 'core' && inferFundRole(r) !== 'core') return false;
