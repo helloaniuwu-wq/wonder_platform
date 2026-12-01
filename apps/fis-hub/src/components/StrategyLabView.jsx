@@ -289,120 +289,134 @@ const StrategyLabView = ({
             <h1 className="portfolio-hero-title" style={{ marginBottom: '8px' }}>{t('lab.title')}</h1>
             <p style={{ color: 'var(--text-secondary)', margin: 0, fontSize: '0.94rem' }}>{t('lab.subtitle')}</p>
           </div>
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-            {activeScenarioId != null && (
-              <div
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '6px',
-                  fontSize: '0.78rem',
-                  padding: '5px 10px',
-                  borderRadius: '4px',
-                  background: 'rgba(var(--accent-color-rgb), 0.1)',
-                  border: '1px solid var(--accent-color)',
-                  color: 'var(--accent-color)',
-                  fontWeight: 600,
-                }}
-              >
-                <span>
-                  {lang === 'en' ? `Active: ${activeScenarioName}` : `当前方案: ${activeScenarioName}`}
-                </span>
-                {clearActiveScenario && (
-                  <button
-                    type="button"
-                    onClick={clearActiveScenario}
-                    aria-label="Detach active scenario"
-                    title={lang === 'en' ? 'Detach from active scenario (next save creates new)' : '脱离当前已存方案（下次将另存为新方案）'}
-                    style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', padding: 0, display: 'inline-flex', alignItems: 'center' }}
+          <div className="portfolio-hero-actions">
+            <div className="portfolio-hero-actions-row">
+              {activeScenarioId != null && (
+                <div
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: '6px',
+                    fontSize: '0.78rem',
+                    padding: '5px 10px',
+                    borderRadius: '4px',
+                    background: 'rgba(var(--accent-color-rgb), 0.1)',
+                    border: '1px solid var(--accent-color)',
+                    color: 'var(--accent-color)',
+                    fontWeight: 600,
+                    maxWidth: 'min(100%, 360px)',
+                    minWidth: 0,
+                  }}
+                >
+                  <span
+                    title={activeScenarioName}
+                    style={{
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
                   >
-                    <X size={13} />
-                  </button>
-                )}
+                    {lang === 'en' ? `Active: ${activeScenarioName}` : `当前方案: ${activeScenarioName}`}
+                  </span>
+                  {clearActiveScenario && (
+                    <button
+                      type="button"
+                      onClick={clearActiveScenario}
+                      aria-label="Detach active scenario"
+                      title={lang === 'en' ? 'Detach from active scenario (next save creates new)' : '脱离当前已存方案（下次将另存为新方案）'}
+                      style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', padding: 0, display: 'inline-flex', alignItems: 'center', flexShrink: 0 }}
+                    >
+                      <X size={13} />
+                    </button>
+                  )}
+                </div>
+              )}
+              <div style={{
+                fontFamily: 'var(--font-display)',
+                fontWeight: 700,
+                fontSize: '1.1rem',
+                letterSpacing: '0.12em',
+                color: 'var(--accent-color)',
+                border: '1px solid var(--border-strong)',
+                padding: '4px 10px',
+                borderRadius: '4px',
+                background: 'var(--surface-card)',
+                whiteSpace: 'nowrap',
+              }}>
+                WONDER <span style={{ fontStyle: 'italic', fontWeight: 500, color: 'var(--accent-secondary)' }}>Atelier</span>
               </div>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                if (handleNewBlankStrategy) {
-                  if (labIsins.length > 0 && !window.confirm(lang === 'en' ? 'Start a new blank strategy? (Current unsaved assets will be cleared)' : '确认创建全新空白策略？（当前沙盒未保存的标的将被清空）')) return;
-                  handleNewBlankStrategy();
-                }
-              }}
-              className="action-btn-secondary"
-              style={{ fontSize: '0.8rem', padding: '6px 12px' }}
-              title="清空当前资产并开启全新策略设计"
-            >
-              <FilePlus size={14} /> {lang === 'en' ? 'New Blank Strategy' : '＋ 新建空白策略'}
-            </button>
-            <button
-              type="button"
-              onClick={() => (openSaveScenarioDialog ? openSaveScenarioDialog() : setSaveDialogOpen(true))}
-              className="action-btn-secondary"
-              style={{ fontSize: '0.8rem', padding: '6px 12px' }}
-              title="更新当前已有方案，或另存为全新方案"
-            >
-              <Save size={14} />{' '}
-              {lang === 'en'
-                ? activeScenarioId != null
-                  ? 'Update / Save'
-                  : 'Save Strategy'
-                : activeScenarioId != null
-                ? '💾 更新 / 保存方案'
-                : '💾 保存当前方案'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowSavedListModal(true)}
-              className="action-btn-secondary"
-              style={{ fontSize: '0.8rem', padding: '6px 12px' }}
-              title="浏览并加载此前保存的策略方案"
-            >
-              <FolderOpen size={14} /> {lang === 'en' ? `Saved (${savedScenarios.length})` : `已存方案 (${savedScenarios.length})`}
-            </button>
-            <button
-              type="button"
-              onClick={() => setShowRiskPicker(true)}
-              className="action-btn-secondary"
-              style={{
-                fontSize: '0.8rem',
-                padding: '6px 12px',
-                borderColor: activeRiskConstraint ? 'var(--accent-color)' : undefined,
-                color: activeRiskConstraint ? 'var(--accent-color)' : undefined,
-              }}
-              title="载入客户三维风险问卷约束，实时核对组合波动、回撤与权益红线"
-            >
-              <ShieldCheck size={14} /> {activeRiskConstraint ? `风测约束: L${activeRiskConstraint.effective_level}` : '🧭 载入风测约束'}
-            </button>
-            <button
-              type="button"
-              onClick={() => handleGenerateReport && handleGenerateReport()}
-              disabled={!labData?.monte_carlo}
-              className="action-btn-secondary"
-              style={{
-                fontSize: '0.8rem',
-                padding: '6px 12px',
-                borderColor: 'var(--accent-secondary)',
-                color: 'var(--accent-secondary)',
-                opacity: !labData?.monte_carlo ? 0.45 : 1,
-                cursor: !labData?.monte_carlo ? 'not-allowed' : 'pointer',
-              }}
-              title={!labData?.monte_carlo ? '请先执行回测与蒙特卡洛测算，再生成投顾建议书' : '打开投顾建议书工作台（关联客户风险问卷、选择完整版/简报版）'}
-            >
-              <FileText size={14} /> {lang === 'en' ? 'Generate IPS Report' : '生成投顾建议书'}
-            </button>
-            <div style={{
-              fontFamily: 'var(--font-display)',
-              fontWeight: 700,
-              fontSize: '1.25rem',
-              letterSpacing: '0.12em',
-              color: 'var(--accent-color)',
-              border: '1px solid var(--border-strong)',
-              padding: '4px 10px',
-              borderRadius: '4px',
-              background: 'var(--surface-card)',
-            }}>
-              WONDER <span style={{ fontStyle: 'italic', fontWeight: 500, color: 'var(--accent-secondary)' }}>Atelier</span>
+            </div>
+            <div className="portfolio-hero-actions-row">
+              <button
+                type="button"
+                onClick={() => {
+                  if (handleNewBlankStrategy) {
+                    if (labIsins.length > 0 && !window.confirm(lang === 'en' ? 'Start a new blank strategy? (Current unsaved assets will be cleared)' : '确认创建全新空白策略？（当前沙盒未保存的标的将被清空）')) return;
+                    handleNewBlankStrategy();
+                  }
+                }}
+                className="action-btn-secondary"
+                style={{ fontSize: '0.8rem', padding: '6px 12px' }}
+                title="清空当前资产并开启全新策略设计"
+              >
+                <FilePlus size={14} /> {lang === 'en' ? 'New Blank Strategy' : '＋ 新建空白策略'}
+              </button>
+              <button
+                type="button"
+                onClick={() => (openSaveScenarioDialog ? openSaveScenarioDialog() : setSaveDialogOpen(true))}
+                className="action-btn-secondary"
+                style={{ fontSize: '0.8rem', padding: '6px 12px' }}
+                title="更新当前已有方案，或另存为全新方案"
+              >
+                <Save size={14} />{' '}
+                {lang === 'en'
+                  ? activeScenarioId != null
+                    ? 'Update / Save'
+                    : 'Save Strategy'
+                  : activeScenarioId != null
+                  ? '💾 更新 / 保存方案'
+                  : '💾 保存当前方案'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowSavedListModal(true)}
+                className="action-btn-secondary"
+                style={{ fontSize: '0.8rem', padding: '6px 12px' }}
+                title="浏览并加载此前保存的策略方案"
+              >
+                <FolderOpen size={14} /> {lang === 'en' ? `Saved (${savedScenarios.length})` : `已存方案 (${savedScenarios.length})`}
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowRiskPicker(true)}
+                className="action-btn-secondary"
+                style={{
+                  fontSize: '0.8rem',
+                  padding: '6px 12px',
+                  borderColor: activeRiskConstraint ? 'var(--accent-color)' : undefined,
+                  color: activeRiskConstraint ? 'var(--accent-color)' : undefined,
+                }}
+                title="载入客户三维风险问卷约束，实时核对组合波动、回撤与权益红线"
+              >
+                <ShieldCheck size={14} /> {activeRiskConstraint ? `风测约束: L${activeRiskConstraint.effective_level}` : '🧭 载入风测约束'}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleGenerateReport && handleGenerateReport()}
+                disabled={!labData?.monte_carlo}
+                className="action-btn-secondary"
+                style={{
+                  fontSize: '0.8rem',
+                  padding: '6px 12px',
+                  borderColor: 'var(--accent-secondary)',
+                  color: 'var(--accent-secondary)',
+                  opacity: !labData?.monte_carlo ? 0.45 : 1,
+                  cursor: !labData?.monte_carlo ? 'not-allowed' : 'pointer',
+                }}
+                title={!labData?.monte_carlo ? '请先执行回测与蒙特卡洛测算，再生成投顾建议书' : '打开投顾建议书工作台（关联客户风险问卷、选择完整版/简报版）'}
+              >
+                <FileText size={14} /> {lang === 'en' ? 'Generate IPS Report' : '生成投顾建议书'}
+              </button>
             </div>
           </div>
         </header>

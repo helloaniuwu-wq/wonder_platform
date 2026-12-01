@@ -891,64 +891,68 @@ const AdvisoryView = ({
         </div>
 
         {/* Stepper Pill & Saved Scenarios Button */}
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            onClick={() => setRiskPickerOpen(true)}
-            className="action-btn-secondary"
-            style={{ fontSize: '0.8rem', padding: '6px 12px', borderColor: 'var(--accent-color)', color: 'var(--accent-color)' }}
-          >
-            <ShieldCheck size={14} /> {isEn ? 'Import 3D Risk Profile' : '🧭 载入三维风险档案'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setSavedDrawerOpen(true)}
-            className="action-btn-secondary"
-            style={{ fontSize: '0.8rem', padding: '6px 12px' }}
-          >
-            <FolderOpen size={14} /> {isEn ? `Saved Profiles (${savedProfiles.length})` : `已存客户方案 (${savedProfiles.length})`}
-          </button>
-
-          {(result || activeSavedId || clientName) && (
+        <div className="portfolio-hero-actions">
+          <div className="portfolio-hero-actions-row">
             <button
               type="button"
-              onClick={handleResetAdvisorySession}
+              onClick={() => setRiskPickerOpen(true)}
+              className="action-btn-secondary"
+              style={{ fontSize: '0.8rem', padding: '6px 12px', borderColor: 'var(--accent-color)', color: 'var(--accent-color)' }}
+            >
+              <ShieldCheck size={14} /> {isEn ? 'Import 3D Risk Profile' : '🧭 载入三维风险档案'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSavedDrawerOpen(true)}
               className="action-btn-secondary"
               style={{ fontSize: '0.8rem', padding: '6px 12px' }}
-              title={isEn ? 'Start a blank client case' : '清空当前工作区，新建空白客户方案'}
             >
-              <PlusCircle size={14} /> {isEn ? 'New Case' : '新建空白方案'}
+              <FolderOpen size={14} /> {isEn ? `Saved Profiles (${savedProfiles.length})` : `已存客户方案 (${savedProfiles.length})`}
             </button>
-          )}
 
-          <button
-            type="button"
-            onClick={() => setStep(1)}
-            className="action-btn-secondary"
-            style={{
-              background: step === 1 ? 'rgba(var(--accent-color-rgb), 0.12)' : 'var(--surface-card)',
-              borderColor: step === 1 ? 'var(--accent-color)' : 'var(--border-subtle)',
-              color: step === 1 ? 'var(--accent-color)' : 'var(--text-secondary)',
-              fontWeight: step === 1 ? 700 : 500,
-            }}
-          >
-            <Sliders size={14} /> 01 · {isEn ? 'Profile & Needs' : '画像与需求录入'}
-          </button>
-          <button
-            type="button"
-            disabled={!result}
-            onClick={() => result && setStep(2)}
-            className="action-btn-secondary"
-            style={{
-              background: step === 2 ? 'rgba(var(--accent-color-rgb), 0.12)' : 'var(--surface-card)',
-              borderColor: step === 2 ? 'var(--accent-color)' : 'var(--border-subtle)',
-              color: step === 2 ? 'var(--accent-color)' : 'var(--text-secondary)',
-              fontWeight: step === 2 ? 700 : 500,
-              opacity: result ? 1 : 0.45,
-            }}
-          >
-            <Compass size={14} /> 02 · {isEn ? 'Recommendations' : '双轨配置推荐'}
-          </button>
+            {(result || activeSavedId || clientName) && (
+              <button
+                type="button"
+                onClick={handleResetAdvisorySession}
+                className="action-btn-secondary"
+                style={{ fontSize: '0.8rem', padding: '6px 12px' }}
+                title={isEn ? 'Start a blank client case' : '清空当前工作区，新建空白客户方案'}
+              >
+                <PlusCircle size={14} /> {isEn ? 'New Case' : '新建空白方案'}
+              </button>
+            )}
+          </div>
+
+          <div className="portfolio-hero-actions-row">
+            <button
+              type="button"
+              onClick={() => setStep(1)}
+              className="action-btn-secondary"
+              style={{
+                background: step === 1 ? 'rgba(var(--accent-color-rgb), 0.12)' : 'var(--surface-card)',
+                borderColor: step === 1 ? 'var(--accent-color)' : 'var(--border-subtle)',
+                color: step === 1 ? 'var(--accent-color)' : 'var(--text-secondary)',
+                fontWeight: step === 1 ? 700 : 500,
+              }}
+            >
+              <Sliders size={14} /> 01 · {isEn ? 'Profile & Needs' : '画像与需求录入'}
+            </button>
+            <button
+              type="button"
+              disabled={!result}
+              onClick={() => result && setStep(2)}
+              className="action-btn-secondary"
+              style={{
+                background: step === 2 ? 'rgba(var(--accent-color-rgb), 0.12)' : 'var(--surface-card)',
+                borderColor: step === 2 ? 'var(--accent-color)' : 'var(--border-subtle)',
+                color: step === 2 ? 'var(--accent-color)' : 'var(--text-secondary)',
+                fontWeight: step === 2 ? 700 : 500,
+                opacity: result ? 1 : 0.45,
+              }}
+            >
+              <Compass size={14} /> 02 · {isEn ? 'Recommendations' : '双轨配置推荐'}
+            </button>
+          </div>
         </div>
       </header>
 
