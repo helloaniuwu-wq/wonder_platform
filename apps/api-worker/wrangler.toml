@@ -7,7 +7,8 @@ workers_dev = true
 # 同源 /api/* 路由：避免中国大陆网络下 *.workers.dev 阻断与跨域 OPTIONS 预检延迟
 routes = [
   { pattern = "wonderwisdom.online/api/*", zone_name = "wonderwisdom.online" },
-  { pattern = "www.wonderwisdom.online/api/*", zone_name = "wonderwisdom.online" }
+  { pattern = "www.wonderwisdom.online/api/*", zone_name = "wonderwisdom.online" },
+  { pattern = "fis.wonderwisdom.online/api/*", zone_name = "wonderwisdom.online" }
 ]
 
 [vars]

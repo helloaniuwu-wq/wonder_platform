@@ -4,6 +4,7 @@
  */
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { authHeaders } from '../utils/auth';
+import { fetchLabAnalyze } from '../utils/labFetch';
 import { buildRiskProfileReportContext, extractFisConstraints } from '../utils/riskConstraints';
 
 export function useStrategyLab({
@@ -732,13 +733,10 @@ export function useStrategyLab({
 
       if (submitCustomWeights) payload.custom_weights = submitCustomWeights;
       
-      const res = await fetch('/api/lab/analyze', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...authHeaders() },
-        body: JSON.stringify(payload)
+      const result = await fetchLabAnalyze(payload, {
+        'Content-Type': 'application/json',
+        ...authHeaders(),
       });
-      const result = await res.json();
-      if (!res.ok) throw new Error(result.detail || "Failed to analyze");
       setLabData(result);
 
       // Fire historical stress-test replay asynchronously on target allocations

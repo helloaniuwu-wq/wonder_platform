@@ -729,7 +729,21 @@ export async function resolveQuantFund(
 }
 
 function arrayMedian(vals: number[]): number | null {
-  if (!vals.length) return null;
+  const len = vals.length;
+  if (len === 0) return null;
+  if (len === 1) return vals[0];
+  if (len === 2) return (vals[0] + vals[1]) * 0.5;
+  if (len === 3) {
+    const a = vals[0];
+    const b = vals[1];
+    const c = vals[2];
+    if (a <= b) {
+      if (b <= c) return b;
+      return a <= c ? c : a;
+    }
+    if (a <= c) return a;
+    return b <= c ? c : b;
+  }
   const s = [...vals].sort((a, b) => a - b);
   const mid = Math.floor(s.length / 2);
   return s.length % 2 === 1 ? s[mid] : (s[mid - 1] + s[mid]) / 2;
@@ -805,43 +819,62 @@ export function sanitizeQuantSeries(
   }
 
   // Step 2: Repair 1..5 bar transient glitches (longest block first; endpoints must match baseline)
-  for (let k = Math.min(5, Math.max(1, n - 4)); k >= 1; k--) {
-    for (let i = 2; i <= n - k - 2; i++) {
-      const pre = nav.slice(Math.max(0, i - 3), i).filter((x) => x > 0);
-      const post = nav.slice(i + k, Math.min(n, i + k + 3)).filter((x) => x > 0);
-      const preMed = arrayMedian(pre);
-      const postMed = arrayMedian(post);
-      if (!preMed || !postMed) continue;
-      const drift = preMed / postMed;
-      if (drift < 0.65 || drift > 1.54) continue;
-      const baseline = 0.5 * (preMed + postMed);
-      const leftNav = nav[i - 1];
-      const rightNav = nav[i + k];
-      if (
-        !(leftNav > 0 && rightNav > 0 && leftNav / baseline >= 0.65 && leftNav / baseline <= 1.54 && rightNav / baseline >= 0.65 && rightNav / baseline <= 1.54)
-      ) {
-        continue;
-      }
-      let allGlitched = true;
-      for (let j = i; j < i + k; j++) {
-        if (nav[j] <= 0) continue;
-        const r = nav[j] / baseline;
-        if (r <= 2.5 && r >= 0.4) {
-          allGlitched = false;
+  // Fast O(n) pre-scan: skip rolling median loops when no consecutive bar exhibits a >1.8x or <0.55x jump
+  let hasSpikeCandidate = false;
+  let prevPos = 0;
+  for (let i = 0; i < n; i++) {
+    const v = nav[i];
+    if (v > 0 && Number.isFinite(v)) {
+      if (prevPos > 0) {
+        const ratio = v / prevPos;
+        if (ratio > 1.8 || ratio < 0.55) {
+          hasSpikeCandidate = true;
           break;
         }
       }
-      if (allGlitched) {
-        const leftAdj = adj[i - 1];
-        const rightAdj = adj[i + k];
-        const span = k + 1;
-        for (let step = 0; step < k; step++) {
-          const j = i + step;
-          const frac = (step + 1) / span;
-          nav[j] = Number((leftNav + (rightNav - leftNav) * frac).toFixed(6));
-          adj[j] = Number((leftAdj + (rightAdj - leftAdj) * frac).toFixed(6));
+      prevPos = v;
+    }
+  }
+
+  if (hasSpikeCandidate) {
+    for (let k = Math.min(5, Math.max(1, n - 4)); k >= 1; k--) {
+      for (let i = 2; i <= n - k - 2; i++) {
+        const pre = nav.slice(Math.max(0, i - 3), i).filter((x) => x > 0);
+        const post = nav.slice(i + k, Math.min(n, i + k + 3)).filter((x) => x > 0);
+        const preMed = arrayMedian(pre);
+        const postMed = arrayMedian(post);
+        if (!preMed || !postMed) continue;
+        const drift = preMed / postMed;
+        if (drift < 0.65 || drift > 1.54) continue;
+        const baseline = 0.5 * (preMed + postMed);
+        const leftNav = nav[i - 1];
+        const rightNav = nav[i + k];
+        if (
+          !(leftNav > 0 && rightNav > 0 && leftNav / baseline >= 0.65 && leftNav / baseline <= 1.54 && rightNav / baseline >= 0.65 && rightNav / baseline <= 1.54)
+        ) {
+          continue;
         }
-        i += k - 1;
+        let allGlitched = true;
+        for (let j = i; j < i + k; j++) {
+          if (nav[j] <= 0) continue;
+          const r = nav[j] / baseline;
+          if (r <= 2.5 && r >= 0.4) {
+            allGlitched = false;
+            break;
+          }
+        }
+        if (allGlitched) {
+          const leftAdj = adj[i - 1];
+          const rightAdj = adj[i + k];
+          const span = k + 1;
+          for (let step = 0; step < k; step++) {
+            const j = i + step;
+            const frac = (step + 1) / span;
+            nav[j] = Number((leftNav + (rightNav - leftNav) * frac).toFixed(6));
+            adj[j] = Number((leftAdj + (rightAdj - leftAdj) * frac).toFixed(6));
+          }
+          i += k - 1;
+        }
       }
     }
   }

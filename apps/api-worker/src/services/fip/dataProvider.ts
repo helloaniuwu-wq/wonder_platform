@@ -54,6 +54,14 @@ const memoryMarketCache = new Map<string, { data: MarketData; expiresAt: number 
 const memoryFxCache = new Map<string, { rate: number; expiresAt: number }>();
 const memoryHistoryCache = new Map<string, { series: Record<string, number>; expiresAt: number }>();
 const memoryDividendCache = new Map<string, { divs: Record<string, number>; expiresAt: number }>();
+const memoryFullDividendCache = new Map<
+  string,
+  { divs: Record<string, number>; minStart: string; expiresAt: number }
+>();
+const memoryYahooQuoteCache = new Map<
+  string,
+  { price: number; name: string | null; currency: string | null; expiresAt: number }
+>();
 const memoryIsinSymbolCache = new Map<string, { symbol: string | null; expiresAt: number }>();
 const memoryAssetMetaCache = new Map<string, { data: AssetMetadata; expiresAt: number }>();
 const memoryHistoricalPriceCache = new Map<string, { price: number; expiresAt: number }>();
@@ -66,6 +74,8 @@ export function clearDataProviderCaches(): void {
   memoryFxCache.clear();
   memoryHistoryCache.clear();
   memoryDividendCache.clear();
+  memoryFullDividendCache.clear();
+  memoryYahooQuoteCache.clear();
   memoryIsinSymbolCache.clear();
   memoryAssetMetaCache.clear();
   memoryHistoricalPriceCache.clear();
@@ -645,22 +655,40 @@ export async function getMarketData(db: D1Database, isin: string): Promise<Marke
     // ignore
   }
 
-  // 2. Fetch live quote from Yahoo Finance if not cached today
+  // 2. Fetch live quote from Yahoo Finance if not cached today (reuse quote already fetched by getHistoricalSeries if fresh)
   const skipYf = isin.includes("US-T") || isin.startsWith("CASH_");
   let yfCurrency: string | null = null;
   if ((currentPrice === null || currentPrice <= 0) && !skipYf) {
-    const yahooTicker = normalizeForYahoo(meta.ticker || isin);
-    const yfData = await fetchYahooChart(yahooTicker, "5d", false);
-    if (yfData) {
-      if (yfData.currency) {
-        yfCurrency = yfData.currency;
+    const isinUpper = isin.trim().toUpperCase();
+    const cachedQuote = memoryYahooQuoteCache.get(isinUpper);
+    if (cachedQuote && cachedQuote.expiresAt > Date.now() && cachedQuote.price > 0) {
+      currentPrice = cachedQuote.price;
+      if (cachedQuote.currency) {
+        yfCurrency = cachedQuote.currency;
       }
-      if (yfData.price && yfData.price > 0) {
-        currentPrice = yfData.price;
-        fetchedFresh = true;
+      if (name === isin && cachedQuote.name) {
+        name = cachedQuote.name;
       }
-      if (name === isin && yfData.name) {
-        name = yfData.name;
+    } else {
+      const yahooTicker = normalizeForYahoo(meta.ticker || isin);
+      const yfData = await fetchYahooChart(yahooTicker, "5d", false);
+      if (yfData) {
+        if (yfData.currency) {
+          yfCurrency = yfData.currency;
+        }
+        if (yfData.price && yfData.price > 0) {
+          currentPrice = yfData.price;
+          fetchedFresh = true;
+          memoryYahooQuoteCache.set(isinUpper, {
+            price: yfData.price,
+            name: yfData.name,
+            currency: yfData.currency,
+            expiresAt: Date.now() + 5 * 60 * 1000,
+          });
+        }
+        if (name === isin && yfData.name) {
+          name = yfData.name;
+        }
       }
     }
   }
@@ -915,8 +943,22 @@ export async function getHistoricalSeries(
         }
       }
 
-      // 将随附的分红数据写入 Worker 内存缓存（0 次 D1 写操作，彻底杜绝刷爆 D1 写入配额）
-      // 真正的 D1 离线持久化由用户明确查看分红明细时的 getDividendHistory 按需把控
+      // 将随附的分红数据与最新报价写入 Worker 内存缓存（0 次 D1 写操作，彻底杜绝刷爆 D1 写入配额）
+      // 同时保存按 ISIN 索引的完整区间分红与最新行情，供后续 getDividendHistory(1y) 与 getMarketData 直接复用，避免重复抓取 Yahoo
+      const isinUpper = isin.trim().toUpperCase();
+      memoryFullDividendCache.set(isinUpper, {
+        divs: yfData.dividends || {},
+        minStart: startStr,
+        expiresAt: Date.now() + 30 * 60 * 1000,
+      });
+      if (yfData.price && yfData.price > 0) {
+        memoryYahooQuoteCache.set(isinUpper, {
+          price: yfData.price,
+          name: yfData.name,
+          currency: yfData.currency,
+          expiresAt: Date.now() + 5 * 60 * 1000,
+        });
+      }
       if (yfData.dividends && Object.keys(yfData.dividends).length > 0) {
         memoryDividendCache.set(`${isin}:${startStr}`, {
           divs: yfData.dividends,
@@ -1058,6 +1100,20 @@ export async function getDividendHistory(
       }
     } catch {
       // ignore and fallback
+    }
+  }
+
+  // 0.5 Reuse full Yahoo dividend window already fetched by getHistoricalSeries (0 D1 reads, 0 extra Yahoo calls)
+  if (Object.keys(results).length === 0 && !isin.startsWith("CASH_")) {
+    const fullEntry = memoryFullDividendCache.get(isin.trim().toUpperCase());
+    if (fullEntry && fullEntry.expiresAt > Date.now() && fullEntry.minStart <= startStr) {
+      for (const [dt, amt] of Object.entries(fullEntry.divs)) {
+        if (dt >= startStr && amt > 0) {
+          results[dt] = Number(amt);
+        }
+      }
+      memoryDividendCache.set(cacheKey, { divs: results, expiresAt: Date.now() + 10 * 60 * 1000 });
+      return results;
     }
   }
 

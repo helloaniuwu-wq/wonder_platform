@@ -2,6 +2,7 @@ import { getDividendMetrics, getHistoricalSeries, getMarketData } from "./dataPr
 import {
   buildBenchmarkProxySeries,
   convertSeriesCurrency,
+  getQuantBenchmarkSeries,
   resolveQuantFund,
 } from "../quantStore";
 import { getLatestMacroSnapshot } from "../macroStore";
@@ -659,6 +660,60 @@ export class StrategyLab {
     const vols: Record<string, number> = {};
     const assetStats: Record<string, any> = {};
 
+    // 并行预取各资产名称与分红率：命中量化库静态元数据或已知不派息基金时直接短路，避免串行触发 Yahoo / D1 重复查询
+    const assetDividendInfoList = await Promise.all(
+      validIsins.map(async (isin) => {
+        const qMeta = quantMetaMap[isin];
+        let assetName = qMeta?.name || isin;
+        let divYield = 0;
+        const isNonDistributing =
+          ["BOXX"].includes(isin.toUpperCase()) ||
+          (qMeta &&
+            (qMeta.is_distributing === false || qMeta.is_distributing === 0) &&
+            /(Acc|Accumulat|累積|累积|不派息)/i.test(
+              `${qMeta.name || ""} ${qMeta.commentary || ""} ${(qMeta.tags || []).join(" ")}`
+            ));
+
+        if (isNonDistributing) {
+          return { isin, assetName, divYield: 0 };
+        }
+        if (
+          qMeta &&
+          typeof qMeta.div_yield_ttm === "number" &&
+          qMeta.div_yield_ttm > 0 &&
+          qMeta.div_yield_ttm < 0.2
+        ) {
+          return { isin, assetName, divYield: Math.min(0.18, qMeta.div_yield_ttm) };
+        }
+        if (qMeta && qMeta.latest_nav && qMeta.latest_nav > 0) {
+          try {
+            const dm = await getDividendMetrics(this.db, isin);
+            divYield = Math.max(0, Math.min(0.18, (dm.trailing_sum || 0) / qMeta.latest_nav));
+          } catch {
+            // ignore
+          }
+          return { isin, assetName, divYield };
+        }
+
+        try {
+          const md = await getMarketData(this.db, isin);
+          if (md && md.name) assetName = md.name;
+          if (md && md.price > 0) {
+            const dm = await getDividendMetrics(this.db, isin);
+            divYield = Math.max(0, Math.min(0.18, (dm.trailing_sum || 0) / md.price));
+          }
+        } catch {
+          // ignore
+        }
+
+        if (divYield === 0 && qMeta && typeof qMeta.div_yield_ttm === "number" && qMeta.div_yield_ttm > 0) {
+          divYield = Math.max(0, Math.min(0.18, qMeta.div_yield_ttm));
+        }
+        return { isin, assetName, divYield };
+      })
+    );
+    const assetDividendInfoMap = new Map(assetDividendInfoList.map((item) => [item.isin, item]));
+
     for (const isin of validIsins) {
       const r = returnsMatrix[isin];
       const meanDaily = r.reduce((a, b) => a + b, 0) / tradingDays;
@@ -668,33 +723,9 @@ export class StrategyLab {
       const sampleAnnualVol = Math.sqrt(varianceDaily * 252);
 
       const qMeta = quantMetaMap[isin];
-
-      // 尝试获取资产名称与真实股息率（显式不派息 / 累积型基金强制为 0）
-      let assetName = isin;
-      let divYield = 0;
-      const isNonDistributing =
-        ["BOXX"].includes(isin.toUpperCase()) ||
-        (qMeta &&
-          (qMeta.is_distributing === false || qMeta.is_distributing === 0) &&
-          /(Acc|Accumulat|累積|累积|不派息)/i.test(
-            `${qMeta.name || ""} ${qMeta.commentary || ""} ${(qMeta.tags || []).join(" ")}`
-          ));
-
-      try {
-        const md = await getMarketData(this.db, isin);
-        if (md && md.name) assetName = md.name;
-        if (!isNonDistributing && md && md.price > 0) {
-          const dm = await getDividendMetrics(this.db, isin);
-          divYield = Math.max(0, Math.min(0.18, (dm.trailing_sum || 0) / md.price));
-        }
-      } catch {
-        // ignore
-      }
-
-      // 若 Yahoo 未返回或为 0，优先回退到量化库实际维护的 div_yield_ttm
-      if (!isNonDistributing && divYield === 0 && qMeta && typeof qMeta.div_yield_ttm === "number" && qMeta.div_yield_ttm > 0) {
-        divYield = Math.max(0, Math.min(0.18, qMeta.div_yield_ttm));
-      }
+      const divInfo = assetDividendInfoMap.get(isin);
+      const assetName = divInfo?.assetName || qMeta?.name || isin;
+      const divYield = divInfo?.divYield || 0;
 
       // 获取资产大类基准先验 (CMA Prior，结合 qMeta 识别中国资产与债券)
       const prior = classifyAsset(isin, assetName, qMeta);
@@ -778,36 +809,67 @@ export class StrategyLab {
       };
     }
 
-    // 协方差与相关系数矩阵
+    // 协方差与相关系数矩阵（利用对称性仅计算上三角，消除重复遍历与求和）
     const covMatrix: Record<string, Record<string, number>> = {};
     const corrList: Array<{ asset1: string; asset2: string; value: number }> = [];
+    const nAssets = validIsins.length;
+    const dailyMeans = new Float64Array(nAssets);
+    const sumSqDevs = new Float64Array(nAssets);
+    const returnsArrs = validIsins.map((isin) => returnsMatrix[isin]);
+    for (let i = 0; i < nAssets; i++) {
+      covMatrix[validIsins[i]] = {};
+      const rI = returnsArrs[i];
+      let s = 0;
+      for (let t = 0; t < tradingDays; t++) s += rI[t];
+      const m = s / tradingDays;
+      dailyMeans[i] = m;
+      let ss = 0;
+      for (let t = 0; t < tradingDays; t++) {
+        const d = rI[t] - m;
+        ss += d * d;
+      }
+      sumSqDevs[i] = ss;
+    }
 
-    for (const a of validIsins) {
-      covMatrix[a] = {};
-      const rA = returnsMatrix[a];
-      const mA = rA.reduce((s, x) => s + x, 0) / tradingDays;
-      const varA = rA.reduce((s, x) => s + Math.pow(x - mA, 2), 0);
-
-      for (const b of validIsins) {
-        const rB = returnsMatrix[b];
-        const mB = rB.reduce((s, x) => s + x, 0) / tradingDays;
-        const varB = rB.reduce((s, x) => s + Math.pow(x - mB, 2), 0);
-
-        let covDaily = 0;
-        for (let i = 0; i < tradingDays; i++) {
-          covDaily += (rA[i] - mA) * (rB[i] - mB);
+    const corrGrid = new Float64Array(nAssets * nAssets);
+    const dof = Math.max(1, tradingDays - 1);
+    for (let i = 0; i < nAssets; i++) {
+      const a = validIsins[i];
+      const rA = returnsArrs[i];
+      const mA = dailyMeans[i];
+      const varA = sumSqDevs[i];
+      for (let j = i; j < nAssets; j++) {
+        const b = validIsins[j];
+        let boundedCorr = 1.0;
+        if (i !== j) {
+          const rB = returnsArrs[j];
+          const mB = dailyMeans[j];
+          const varB = sumSqDevs[j];
+          let covSum = 0;
+          for (let t = 0; t < tradingDays; t++) {
+            covSum += (rA[t] - mA) * (rB[t] - mB);
+          }
+          const covDaily = covSum / dof;
+          const denom = Math.sqrt(varA * varB);
+          const corrVal =
+            denom > 0 ? covDaily / (Math.sqrt(varA / dof) * Math.sqrt(varB / dof)) : 1.0;
+          boundedCorr = Math.min(1.0, Math.max(-1.0, corrVal));
         }
-        covDaily = covDaily / Math.max(1, tradingDays - 1);
-        const denom = Math.sqrt(varA * varB);
-        const corrVal = denom > 0 ? covDaily / (Math.sqrt(varA / (tradingDays - 1)) * Math.sqrt(varB / (tradingDays - 1))) : 1.0;
-        const boundedCorr = Math.min(1.0, Math.max(-1.0, corrVal));
+        corrGrid[i * nAssets + j] = boundedCorr;
+        corrGrid[j * nAssets + i] = boundedCorr;
+        const covVal = boundedCorr * vols[a] * vols[b];
+        covMatrix[a][b] = covVal;
+        covMatrix[b][a] = covVal;
+      }
+    }
+    for (let i = 0; i < nAssets; i++) {
+      const a = validIsins[i];
+      for (let j = 0; j < nAssets; j++) {
         corrList.push({
           asset1: a,
-          asset2: b,
-          value: Math.round(boundedCorr * 100) / 100,
+          asset2: validIsins[j],
+          value: Math.round(corrGrid[i * nAssets + j] * 100) / 100,
         });
-        // 协方差矩阵按校准后的单资产波动率与历史相关系数严格重构，保证数学严谨一致
-        covMatrix[a][b] = boundedCorr * vols[a] * vols[b];
       }
     }
 
@@ -862,64 +924,89 @@ export class StrategyLab {
       };
     };
 
-    // 5. 组合优化搜索 (Monte Carlo Dirichlet sampling)
-    let bestSharpeAlloc: Record<string, number> = {};
+    // 5. 组合优化搜索 (Float64Array 向量化 Monte Carlo Dirichlet sampling)
     let bestSharpeVal = -999;
-    let minVolAlloc: Record<string, number> = {};
     let minVolVal = 999;
+    const bestSharpeVec = new Float64Array(nAssets);
+    const minVolVec = new Float64Array(nAssets);
 
-    const trials = Math.min(8000, Math.max(1500, validIsins.length * 800));
-    const maxBound = Math.min(1.0, Math.max(1.0 / validIsins.length, maxWeight));
+    const trials = Math.min(3500, Math.max(1200, nAssets * 450));
+    const maxBound = Math.min(1.0, Math.max(1.0 / nAssets, maxWeight));
+    // 上限若不可行（n × cap < 1），退化为等权
+    const feasibleCap = maxBound * nAssets >= 1 - 1e-9 ? maxBound : 1.0;
+
+    const muArr = new Float64Array(nAssets);
+    const covFlat = new Float64Array(nAssets * nAssets);
+    for (let i = 0; i < nAssets; i++) {
+      const a = validIsins[i];
+      muArr[i] = meanReturns[a];
+      for (let j = 0; j < nAssets; j++) {
+        covFlat[i * nAssets + j] = covMatrix[a][validIsins[j]];
+      }
+    }
 
     /**
-     * 把任意权重向量投影到 { w: Σw = 1, 0 ≤ w_i ≤ cap } 上。
-     *
-     * 旧实现是「超限截断 + 整体归一化」，归一化会把权重重新推回 cap 之上，
-     * 导致 max_weight 形同虚设（实测 cap=0.35 时输出 0.998）。
-     * 这里改为迭代封顶：超限者钉在 cap，超额部分按剩余权重比例分摊给未封顶者。
+     * 把任意权重向量原地投影到 { w: Σw = 1, 0 ≤ w_i ≤ cap } 上，零堆对象分配。
      */
-    const projectToCappedSimplex = (raw: number[], cap: number): Record<string, number> => {
-      const n = raw.length;
-      const w = raw.slice();
-      const capped = new Array(n).fill(false);
-
-      for (let iter = 0; iter < n + 2; iter++) {
+    const projectToCappedSimplexInPlace = (w: Float64Array, capped: Uint8Array, cap: number): void => {
+      capped.fill(0);
+      for (let iter = 0; iter < nAssets + 2; iter++) {
         let excess = 0;
-        for (let i = 0; i < n; i++) {
+        for (let i = 0; i < nAssets; i++) {
           if (!capped[i] && w[i] > cap + 1e-12) {
             excess += w[i] - cap;
             w[i] = cap;
-            capped[i] = true;
+            capped[i] = 1;
           }
         }
         if (excess <= 1e-12) break;
 
-        const freeIdx = [];
         let freeSum = 0;
-        for (let i = 0; i < n; i++) {
+        let freeCnt = 0;
+        for (let i = 0; i < nAssets; i++) {
           if (!capped[i]) {
-            freeIdx.push(i);
             freeSum += w[i];
+            freeCnt++;
           }
         }
-        if (freeIdx.length === 0) break;
+        if (freeCnt === 0) break;
         if (freeSum <= 1e-12) {
-          for (const i of freeIdx) w[i] += excess / freeIdx.length;
+          const add = excess / freeCnt;
+          for (let i = 0; i < nAssets; i++) {
+            if (!capped[i]) w[i] += add;
+          }
         } else {
-          for (const i of freeIdx) w[i] += (w[i] / freeSum) * excess;
+          const ratio = excess / freeSum;
+          for (let i = 0; i < nAssets; i++) {
+            if (!capped[i]) w[i] += w[i] * ratio;
+          }
         }
       }
+      let total = 0;
+      for (let i = 0; i < nAssets; i++) total += w[i];
+      if (total > 0) {
+        const inv = 1 / total;
+        for (let i = 0; i < nAssets; i++) w[i] *= inv;
+      } else {
+        const eq = 1 / nAssets;
+        for (let i = 0; i < nAssets; i++) w[i] = eq;
+      }
+    };
 
-      const total = w.reduce((a, b) => a + b, 0);
+    const projectToCappedSimplex = (raw: number[], cap: number): Record<string, number> => {
+      const w = Float64Array.from(raw);
+      const capped = new Uint8Array(nAssets);
+      projectToCappedSimplexInPlace(w, capped, cap);
       const out: Record<string, number> = {};
-      validIsins.forEach((isin, i) => {
-        out[isin] = total > 0 ? w[i] / total : 1 / n;
-      });
+      for (let i = 0; i < nAssets; i++) out[validIsins[i]] = w[i];
       return out;
     };
 
-    // 上限若不可行（n × cap < 1），退化为等权
-    const feasibleCap = maxBound * validIsins.length >= 1 - 1e-9 ? maxBound : 1.0;
+    const vecToRecord = (w: Float64Array): Record<string, number> => {
+      const out: Record<string, number> = {};
+      for (let i = 0; i < nAssets; i++) out[validIsins[i]] = w[i];
+      return out;
+    };
 
     // 格式化百分比分配
     const cleanWeights = (w: Record<string, number>) => {
@@ -941,82 +1028,95 @@ export class StrategyLab {
       return res;
     };
 
-    const scoreCandidateWeights = (candidate: Record<string, number>) => {
+    const scoreWeightsVec = (w: Float64Array): { vol: number; ret: number; sharpe: number } => {
       let pRet = 0;
       let pVar = 0;
-      for (const a of validIsins) {
-        pRet += (candidate[a] || 0) * meanReturns[a];
-        for (const b of validIsins) {
-          pVar += (candidate[a] || 0) * (candidate[b] || 0) * covMatrix[a][b];
+      for (let i = 0; i < nAssets; i++) {
+        const wi = w[i];
+        pRet += wi * muArr[i];
+        const rowOff = i * nAssets;
+        let rowSum = 0;
+        for (let j = 0; j < nAssets; j++) {
+          rowSum += w[j] * covFlat[rowOff + j];
         }
+        pVar += wi * rowSum;
       }
       const pVol = Math.sqrt(Math.max(1e-6, pVar));
       const sharpe = (pRet - liveRfRate) / pVol;
-      return { vol: pVol, ret: pRet, sharpe, allocations: candidate };
+      return { vol: pVol, ret: pRet, sharpe };
     };
 
-    // 同步采样有效前沿候选点（保留每个点的配置权重，零额外计算开销）
+    // 同步采样有效前沿候选点（仅存储 Float64Array，最终 <=20 个前沿点才转为字典）
     const frontierCandidates: Array<{
       vol: number;
       ret: number;
       sharpe: number;
-      allocations: Record<string, number>;
+      vec: Float64Array;
     }> = [];
+
+    const workW = new Float64Array(nAssets);
+    const workCapped = new Uint8Array(nAssets);
 
     for (let t = 0; t < trials; t++) {
       // Dirichlet(1,...,1) 随机分配
-      const raw = validIsins.map(() => -Math.log(Math.random() + 1e-12));
-      const sumRaw = raw.reduce((a, b) => a + b, 0);
-      const candidate = projectToCappedSimplex(
-        raw.map((r) => r / sumRaw),
-        feasibleCap
-      );
+      let sumRaw = 0;
+      for (let i = 0; i < nAssets; i++) {
+        const v = -Math.log(Math.random() + 1e-12);
+        workW[i] = v;
+        sumRaw += v;
+      }
+      const invSum = 1 / sumRaw;
+      for (let i = 0; i < nAssets; i++) workW[i] *= invSum;
+      projectToCappedSimplexInPlace(workW, workCapped, feasibleCap);
 
-      const scored = scoreCandidateWeights(candidate);
+      const scored = scoreWeightsVec(workW);
       if (t % 2 === 0) {
-        frontierCandidates.push(scored);
+        frontierCandidates.push({ vol: scored.vol, ret: scored.ret, sharpe: scored.sharpe, vec: workW.slice() });
       }
 
       if (scored.sharpe > bestSharpeVal) {
         bestSharpeVal = scored.sharpe;
-        bestSharpeAlloc = { ...candidate };
+        bestSharpeVec.set(workW);
       }
       if (scored.vol < minVolVal) {
         minVolVal = scored.vol;
-        minVolAlloc = { ...candidate };
+        minVolVec.set(workW);
       }
     }
 
     // 构造最高收益上限锚点与 MinVol → MaxSharpe → MaxRet 凸组合包络点，使前沿更平滑准确
-    const sortedByRet = [...validIsins].sort((a, b) => meanReturns[b] - meanReturns[a]);
-    const maxRetAlloc: Record<string, number> = {};
+    const sortedIndicesByRet = Array.from({ length: nAssets }, (_, i) => i).sort(
+      (a, b) => muArr[b] - muArr[a]
+    );
+    const maxRetVec = new Float64Array(nAssets);
     let remWeight = 1.0;
-    for (const isin of sortedByRet) {
+    for (const idx of sortedIndicesByRet) {
       const take = Math.min(feasibleCap, remWeight);
-      maxRetAlloc[isin] = take;
+      maxRetVec[idx] = take;
       remWeight = Math.max(0, remWeight - take);
     }
 
-    const anchorPairs: Array<[Record<string, number>, Record<string, number>]> = [
-      [minVolAlloc, bestSharpeAlloc],
-      [bestSharpeAlloc, maxRetAlloc],
+    const anchorPairs: Array<[Float64Array, Float64Array]> = [
+      [minVolVec.slice(), bestSharpeVec.slice()],
+      [bestSharpeVec.slice(), maxRetVec],
     ];
     for (const [wA, wB] of anchorPairs) {
       for (let step = 0; step <= 20; step++) {
         const lam = step / 20;
-        const blendedRaw = validIsins.map(
-          (isin) => (1 - lam) * (wA[isin] || 0) + lam * (wB[isin] || 0)
-        );
-        const candidate = projectToCappedSimplex(blendedRaw, feasibleCap);
-        const scored = scoreCandidateWeights(candidate);
-        frontierCandidates.push(scored);
+        const oneMinus = 1 - lam;
+        for (let i = 0; i < nAssets; i++) {
+          workW[i] = oneMinus * wA[i] + lam * wB[i];
+        }
+        projectToCappedSimplexInPlace(workW, workCapped, feasibleCap);
+        const scored = scoreWeightsVec(workW);
+        frontierCandidates.push({ vol: scored.vol, ret: scored.ret, sharpe: scored.sharpe, vec: workW.slice() });
         if (scored.sharpe > bestSharpeVal) {
           bestSharpeVal = scored.sharpe;
-          bestSharpeAlloc = { ...candidate };
+          bestSharpeVec.set(workW);
         }
         if (scored.vol < minVolVal) {
           minVolVal = scored.vol;
-          minVolAlloc = { ...candidate };
+          minVolVec.set(workW);
         }
       }
     }
@@ -1041,7 +1141,7 @@ export class StrategyLab {
         vol: number;
         ret: number;
         sharpe: number;
-        allocations: Record<string, number>;
+        vec: Float64Array;
       } | null> = new Array(buckets).fill(null);
       for (const pt of frontierCandidates) {
         const idx = Math.min(buckets - 1, Math.floor((pt.vol - minV) / step));
@@ -1057,14 +1157,14 @@ export class StrategyLab {
             vol: Math.round(pt.vol * 10000) / 10000,
             ret: Math.round(pt.ret * 10000) / 10000,
             sharpe: Math.round(pt.sharpe * 100) / 100,
-            allocations: cleanWeights(pt.allocations),
+            allocations: cleanWeights(vecToRecord(pt.vec)),
           });
         }
       }
     }
 
-    const maxSharpe = evaluatePortfolio(cleanWeights(bestSharpeAlloc));
-    const minVol = evaluatePortfolio(cleanWeights(minVolAlloc));
+    const maxSharpe = evaluatePortfolio(cleanWeights(vecToRecord(bestSharpeVec)));
+    const minVol = evaluatePortfolio(cleanWeights(vecToRecord(minVolVec)));
 
     // 6. 风险平价 (Risk Parity) 组合
     // 逆波动率加权作为稳健风险平价近似
@@ -1102,10 +1202,39 @@ export class StrategyLab {
       customPortfolio = evaluatePortfolio(cleanWeights(cAlloc));
     }
 
-    // 8. 标杆指数基准回测 (SPY / Benchmark)
+    // 8. 标杆指数基准回测 (SPY / Benchmark)：优先复用已有 USD 序列或 D1 wq_benchmark_series，避免触发多余外部 HTTP 抓取
     const benchmarkHistory: Array<{ date: string; value: number }> = [];
     try {
-      const spySeries = await getHistoricalSeries(this.db, "SPY", daysBack);
+      let spySeries: Record<string, number> | null =
+        rawSeriesMap["SPY"] && targetCcy === "USD" ? rawSeriesMap["SPY"] : null;
+
+      if (!spySeries) {
+        const bmSpy = await getQuantBenchmarkSeries(this.db, "SPY");
+        if (bmSpy && bmSpy.dates.length >= 20) {
+          const cutoffDate = new Date(Date.now() - Math.max(30, daysBack) * 86400_000)
+            .toISOString()
+            .slice(0, 10);
+          const allMap: Record<string, number> = {};
+          const filteredMap: Record<string, number> = {};
+          for (let i = 0; i < bmSpy.dates.length; i++) {
+            const d = bmSpy.dates[i];
+            const v = bmSpy.adj_close[i] ?? bmSpy.close[i];
+            if (d && d > "1990-01-01" && typeof v === "number" && v > 0) {
+              allMap[d] = v;
+              if (d >= cutoffDate) filteredMap[d] = v;
+            }
+          }
+          const chosen = Object.keys(filteredMap).length >= 30 ? filteredMap : allMap;
+          if (Object.keys(chosen).length >= 20) {
+            spySeries = chosen;
+          }
+        }
+      }
+
+      if (!spySeries || Object.keys(spySeries).length < 20) {
+        spySeries = await getHistoricalSeries(this.db, "SPY", daysBack);
+      }
+
       if (spySeries && Object.keys(spySeries).length > 20) {
         let spyStart = 0;
         let lastSpy = 0;
@@ -1130,7 +1259,7 @@ export class StrategyLab {
       benchmarkHistory.push(...eqEval.backtest);
     }
 
-    // 9. 蒙特卡洛多路径财富推演 (Monte Carlo Simulation)
+    // 9. 蒙特卡洛多路径财富推演 (Float64Array 向量化与每列单次排序分位数)
     const targetPortfolio = customPortfolio || maxSharpe;
     const mcTargetLabel = customPortfolio ? "custom_portfolio" : "max_sharpe";
 
@@ -1183,11 +1312,15 @@ export class StrategyLab {
     const simPriceDrift = Math.max(-0.05, simRet - portfolioDivYield);
 
     const numSims = 2000;
-    const paths: number[][] = [];
-    const actualDrawPaths: number[][] = [];
-    const divIncomePaths: number[][] = [];
-    const divOffsetPaths: number[][] = [];
-    const maxDrawdowns: number[] = [];
+    const stride = mcYears + 1;
+    const hasWithdrawal = mcWithdrawal > 0 || mcWithdrawal2 > 0;
+    const hasDiv = portfolioDivYield > 0;
+
+    const pathsFlat = new Float64Array(numSims * stride);
+    const actualDrawFlat = hasWithdrawal ? new Float64Array(numSims * stride) : null;
+    const divIncomeFlat = hasDiv ? new Float64Array(numSims * stride) : null;
+    const divOffsetFlat = hasWithdrawal && hasDiv ? new Float64Array(numSims * stride) : null;
+    const maxDrawdowns = new Float64Array(numSims);
 
     // 可复现伪随机数发生器（避免每次无改动渲染时图表剧烈抖动）
     const seed = typeof mcSettings?.seed === "number" ? mcSettings.seed : 42;
@@ -1201,59 +1334,68 @@ export class StrategyLab {
       return draw;
     };
 
+    // 预计算各年度注入与目标提领，避免 2000 条路径内重复执行 Math.pow
+    const yearlyCont = new Float64Array(stride);
+    const yearlyTargetDraw = new Float64Array(stride);
+    for (let y = 1; y <= mcYears; y++) {
+      yearlyCont[y] = y >= mcContributionStart && y <= mcContributionYears ? mcContribution : 0;
+      yearlyTargetDraw[y] = hasWithdrawal ? targetDrawOfYear(y) : 0;
+    }
+
+    const driftAdj = simPriceDrift - 0.5 * simVol * simVol;
+    let solventPathsCount = 0;
+
     for (let s = 0; s < numSims; s++) {
-      const path: number[] = [mcCapital];
-      const drawPath: number[] = [0];
-      const divPath: number[] = [0];
-      const offPath: number[] = [0];
+      const baseOff = s * stride;
+      pathsFlat[baseOff] = mcCapital;
       let curr = mcCapital;
       let peak = mcCapital;
       let maxDd = 0.0;
+      let allPositive = true;
 
       for (let y = 1; y <= mcYears; y++) {
-        // 年初现金注入
-        const cont = y >= mcContributionStart && y <= mcContributionYears ? mcContribution : 0;
-        const targetDraw = targetDrawOfYear(y);
+        const cont = yearlyCont[y];
+        const targetDraw = yearlyTargetDraw[y];
 
-        // 组合内生分红：先抵提领，剩余部分留存/再投；不足部分才卖本金
         const prev = curr;
-        const divIncome = prev * portfolioDivYield;
-        const offsetFromDiv = Math.min(divIncome, targetDraw);
-        const actualDraw = offsetFromDiv + Math.min(prev, Math.max(0, targetDraw - offsetFromDiv));
+        const divIncome = hasDiv ? prev * portfolioDivYield : 0;
+        const offsetFromDiv = divIncome < targetDraw ? divIncome : targetDraw;
+        const actualDraw = hasWithdrawal
+          ? offsetFromDiv + Math.min(prev, Math.max(0, targetDraw - offsetFromDiv))
+          : 0;
 
-        drawPath.push(actualDraw);
-        divPath.push(divIncome);
-        offPath.push(offsetFromDiv);
+        if (actualDrawFlat) actualDrawFlat[baseOff + y] = actualDraw;
+        if (divIncomeFlat) divIncomeFlat[baseOff + y] = divIncome;
+        if (divOffsetFlat) divOffsetFlat[baseOff + y] = offsetFromDiv;
 
         let pStart = prev + cont - (actualDraw - offsetFromDiv) + (divIncome - offsetFromDiv);
-        pStart = Math.max(0, pStart);
+        if (pStart < 0) pStart = 0;
 
         // Box-Muller 确定性正态几何布朗运动 (GBM)
         const u1 = rng();
         const u2 = rng();
         const z = Math.sqrt(-2.0 * Math.log(u1 + 1e-12)) * Math.cos(2.0 * Math.PI * u2);
 
-        const r = Math.exp(simPriceDrift - 0.5 * simVol * simVol + simVol * z) - 1;
-        curr = Math.max(0, pStart * (1 + r));
+        const r = Math.exp(driftAdj + simVol * z) - 1;
+        curr = pStart * (1 + r);
+        if (curr < 0) curr = 0;
+        if (curr <= 0) allPositive = false;
 
         if (curr > peak) peak = curr;
         const dd = peak > 0 ? (peak - curr) / peak : 0;
         if (dd > maxDd) maxDd = dd;
 
-        path.push(curr);
+        pathsFlat[baseOff + y] = curr;
       }
-      paths.push(path);
-      actualDrawPaths.push(drawPath);
-      divIncomePaths.push(divPath);
-      divOffsetPaths.push(offPath);
-      maxDrawdowns.push(-maxDd);
+      if (allPositive) solventPathsCount++;
+      maxDrawdowns[s] = -maxDd;
     }
 
-    // 分位数工具（线性插值，避免 2000 条路径下取整造成的台阶）
-    const percentile = (arr: number[], q: number): number => {
-      if (arr.length === 0) return 0;
-      const sorted = [...arr].sort((a, b) => a - b);
-      const pos = (sorted.length - 1) * q;
+    // 对已排序 TypedArray 做线性插值分位数读取（每列仅排序 1 次）
+    const sortedQuantile = (sorted: Float64Array, q: number): number => {
+      const len = sorted.length;
+      if (len === 0) return 0;
+      const pos = (len - 1) * q;
       const lo = Math.floor(pos);
       const hi = Math.ceil(pos);
       if (lo === hi) return sorted[lo];
@@ -1269,17 +1411,44 @@ export class StrategyLab {
       return { low: gcv + ng * alphaLow, mid: gcv + ng, high: gcv + ng * alphaHigh };
     };
 
-    // 统计各年份百分位数
+    // 统计各年份百分位数（复用单块 Float64Array，每列每指标仅排序 1 次）
     const chart: Array<any> = [];
+    const colBuf = new Float64Array(numSims);
     for (let y = 0; y <= mcYears; y++) {
-      const vals = paths.map((p) => p[y]);
-      const p10 = percentile(vals, 0.1);
-      const p25 = percentile(vals, 0.25);
-      const p50 = percentile(vals, 0.5);
-      const p75 = percentile(vals, 0.75);
-      const p90 = percentile(vals, 0.9);
+      for (let s = 0; s < numSims; s++) colBuf[s] = pathsFlat[s * stride + y];
+      colBuf.sort();
+      const p10 = sortedQuantile(colBuf, 0.1);
+      const p25 = sortedQuantile(colBuf, 0.25);
+      const p50 = sortedQuantile(colBuf, 0.5);
+      const p75 = sortedQuantile(colBuf, 0.75);
+      const p90 = sortedQuantile(colBuf, 0.9);
 
       const realP50 = mcInflation > 0 ? p50 / Math.pow(1 + mcInflation, y) : null;
+
+      let actualDrawP10 = 0;
+      let actualDrawP50 = 0;
+      let actualDrawP90 = 0;
+      if (actualDrawFlat) {
+        for (let s = 0; s < numSims; s++) colBuf[s] = actualDrawFlat[s * stride + y];
+        colBuf.sort();
+        actualDrawP10 = Math.round(sortedQuantile(colBuf, 0.1));
+        actualDrawP50 = Math.round(sortedQuantile(colBuf, 0.5));
+        actualDrawP90 = Math.round(sortedQuantile(colBuf, 0.9));
+      }
+
+      let divGenerated = 0;
+      if (divIncomeFlat) {
+        for (let s = 0; s < numSims; s++) colBuf[s] = divIncomeFlat[s * stride + y];
+        colBuf.sort();
+        divGenerated = Math.round(sortedQuantile(colBuf, 0.5));
+      }
+
+      let divOffset = 0;
+      if (divOffsetFlat) {
+        for (let s = 0; s < numSims; s++) colBuf[s] = divOffsetFlat[s * stride + y];
+        colBuf.sort();
+        divOffset = Math.round(sortedQuantile(colBuf, 0.5));
+      }
 
       const row: any = {
         year: y,
@@ -1289,11 +1458,11 @@ export class StrategyLab {
         p75: Math.round(p75),
         p90: Math.round(p90),
         real_p50: realP50 === null ? null : Math.round(realP50),
-        actual_draw_p10: Math.round(percentile(actualDrawPaths.map((p) => p[y]), 0.1)),
-        actual_draw_p50: Math.round(percentile(actualDrawPaths.map((p) => p[y]), 0.5)),
-        actual_draw_p90: Math.round(percentile(actualDrawPaths.map((p) => p[y]), 0.9)),
-        div_generated: Math.round(percentile(divIncomePaths.map((p) => p[y]), 0.5)),
-        div_offset: Math.round(percentile(divOffsetPaths.map((p) => p[y]), 0.5)),
+        actual_draw_p10: actualDrawP10,
+        actual_draw_p50: actualDrawP50,
+        actual_draw_p90: actualDrawP90,
+        div_generated: divGenerated,
+        div_offset: divOffset,
       };
       row.div_reinvested = Math.max(0, row.div_generated - row.div_offset);
 
@@ -1316,63 +1485,72 @@ export class StrategyLab {
     // 成功率统计（启用保险时，把期末现金价值按路径分位并入达标判定）
     let successRate: number | null = null;
     if (mcTargetGoal > 0) {
-      const finalVals = paths.map((p) => p[mcYears]);
       const endIns = insuranceValueAt(mcYears);
       let successes = 0;
       if (endIns) {
-        // 按期末组合净值排序，用秩映射到 [alphaLow, alphaHigh] 的红利实现率
-        const order = finalVals.map((v, i) => ({ v, i })).sort((a, b) => a.v - b.v);
-        const rank = new Array(finalVals.length).fill(0);
+        const order = Array.from({ length: numSims }, (_, i) => ({
+          v: pathsFlat[i * stride + mcYears],
+          i,
+        })).sort((a, b) => a.v - b.v);
+        const rank = new Int32Array(numSims);
         order.forEach((o, idx) => (rank[o.i] = idx));
-        for (let i = 0; i < finalVals.length; i++) {
-          const alpha = alphaLow + (rank[i] / Math.max(1, finalVals.length - 1)) * (alphaHigh - alphaLow);
-          // low 对应 alphaLow、high 对应 alphaHigh，按秩线性插值
+        for (let i = 0; i < numSims; i++) {
+          const alpha = alphaLow + (rank[i] / Math.max(1, numSims - 1)) * (alphaHigh - alphaLow);
           const insVal =
             endIns.low + ((alpha - alphaLow) / Math.max(1e-9, alphaHigh - alphaLow)) * (endIns.high - endIns.low);
-          if (finalVals[i] + insVal >= mcTargetGoal) successes++;
+          if (pathsFlat[i * stride + mcYears] + insVal >= mcTargetGoal) successes++;
         }
       } else {
-        successes = finalVals.filter((v) => v >= mcTargetGoal).length;
+        for (let i = 0; i < numSims; i++) {
+          if (pathsFlat[i * stride + mcYears] >= mcTargetGoal) successes++;
+        }
       }
       successRate = Math.round((successes / numSims) * 1000) / 1000;
     } else {
-      const solvent = paths.filter((p) => p[mcYears] > 0).length;
+      let solvent = 0;
+      for (let i = 0; i < numSims; i++) {
+        if (pathsFlat[i * stride + mcYears] > 0) solvent++;
+      }
       successRate = Math.round((solvent / numSims) * 1000) / 1000;
     }
 
     // 资金不断流概率（全程所有年份资产净值均保持 > 0 的模拟路径比例）
-    const solventPaths = paths.filter((p) => p.every((val, idx) => idx === 0 || val > 0)).length;
-    const solvencyRate = Math.round((solventPaths / numSims) * 1000) / 1000;
+    const solvencyRate = Math.round((solventPathsCount / numSims) * 1000) / 1000;
 
-    // 回撤统计
-    maxDrawdowns.sort((a, b) => a - b);
+    // 回撤统计（单次排序，避免重复排序 3 次）
+    maxDrawdowns.sort();
     const drawdown = {
-      p10: Math.round(percentile(maxDrawdowns, 0.1) * 1000) / 1000,
-      p50: Math.round(percentile(maxDrawdowns, 0.5) * 1000) / 1000,
-      p90: Math.round(percentile(maxDrawdowns, 0.9) * 1000) / 1000,
+      p10: Math.round(sortedQuantile(maxDrawdowns, 0.1) * 1000) / 1000,
+      p50: Math.round(sortedQuantile(maxDrawdowns, 0.5) * 1000) / 1000,
+      p90: Math.round(sortedQuantile(maxDrawdowns, 0.9) * 1000) / 1000,
     };
 
     // 合并资产（组合 + 保单现金价值）回撤
     let combinedDrawdown: { p10: number; p50: number; p90: number } | null = null;
     if (insurancePlan) {
-      const combinedDds: number[] = [];
-      for (const p of paths) {
-        let peakC = p[0];
+      const insLowByYear = new Float64Array(stride);
+      for (let y = 1; y <= mcYears; y++) {
+        const ins = insuranceValueAt(y);
+        insLowByYear[y] = ins ? ins.low : 0;
+      }
+      const combinedDds = new Float64Array(numSims);
+      for (let s = 0; s < numSims; s++) {
+        const baseOff = s * stride;
+        let peakC = pathsFlat[baseOff];
         let worst = 0;
         for (let y = 1; y <= mcYears; y++) {
-          const ins = insuranceValueAt(y);
-          const combined = p[y] + (ins ? ins.low : 0);
+          const combined = pathsFlat[baseOff + y] + insLowByYear[y];
           if (combined > peakC) peakC = combined;
           const dd = peakC > 0 ? (combined - peakC) / peakC : 0;
           if (dd < worst) worst = dd;
         }
-        combinedDds.push(worst);
+        combinedDds[s] = worst;
       }
-      combinedDds.sort((a, b) => a - b);
+      combinedDds.sort();
       combinedDrawdown = {
-        p10: Math.round(percentile(combinedDds, 0.1) * 1000) / 1000,
-        p50: Math.round(percentile(combinedDds, 0.5) * 1000) / 1000,
-        p90: Math.round(percentile(combinedDds, 0.9) * 1000) / 1000,
+        p10: Math.round(sortedQuantile(combinedDds, 0.1) * 1000) / 1000,
+        p50: Math.round(sortedQuantile(combinedDds, 0.5) * 1000) / 1000,
+        p90: Math.round(sortedQuantile(combinedDds, 0.9) * 1000) / 1000,
       };
     }
 
