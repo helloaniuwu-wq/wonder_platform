@@ -19,8 +19,10 @@ $py = "D:\Projects\Wonder Platform\tools\wonder-quant\.venv\Scripts\python.exe"
 $script = "D:\Projects\Wonder Platform\tools\wonder-quant\scripts\enrich_holdings.py"
 
 "=== [$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] WQ_Monthly_Factsheets START ===" | Out-File -FilePath $logFile -Append -Encoding utf8
-& $py $script *>> $logFile
+$ErrorActionPreference = "Continue"
+& $py $script >> $logFile 2>&1
 $code = $LASTEXITCODE
+$ErrorActionPreference = "Stop"
 "=== [$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] WQ_Monthly_Factsheets EXIT=$code ===" | Out-File -FilePath $logFile -Append -Encoding utf8
 
 exit $code

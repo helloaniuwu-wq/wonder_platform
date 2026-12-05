@@ -486,3 +486,37 @@ slug_overrides:
     yahoo_ticker: 0P0001K2ME  # IE00BJLTX873 (241d)
   ZU6_F:
     yahoo_ticker: 0P0000YZCY  # LU0937166394 (241d)
+
+  # ── 日本野村 SMA・EW 专用公募投资信托 (投信协会全历史日频 CSV) ──
+  JP_01314153:
+    code: "01314153"
+    isin: JP90C000BL39
+    currency: JPY
+    primary_source: manual_csv
+    benchmark_code: "1305.T"
+    fee_pct: 0.8855
+    is_distributing: false
+  JP_32312188:
+    code: "32312188"
+    isin: JP90C000GPL6
+    currency: JPY
+    primary_source: manual_csv
+    benchmark_code: SPY
+    fee_pct: 0.8305
+    is_distributing: false
+  JP_01315248:
+    code: "01315248"
+    isin: JP90C000R471
+    currency: JPY
+    primary_source: manual_csv
+    benchmark_code: VT
+    fee_pct: 0.8305
+    is_distributing: false
+  JP_01315178:
+    code: "01315178"
+    isin: JP90C000F9Z3
+    currency: JPY
+    primary_source: manual_csv
+    benchmark_code: AGG
+    fee_pct: 0.858
+    is_distributing: false

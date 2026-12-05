@@ -12,8 +12,11 @@ $logFile = Join-Path $logDir ("daily_" + (Get-Date -Format "yyyyMMdd") + ".log")
 
 $wq = "D:\Projects\Wonder Platform\tools\wonder-quant\.venv\Scripts\wq.exe"
 "=== [$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] WQ_Daily_Data START ===" | Out-File -FilePath $logFile -Append -Encoding utf8
-& $wq run-daily *>> $logFile
+# Native Python tools (yfinance/httpx) write warnings to stderr; do not let PowerShell abort on stderr.
+$ErrorActionPreference = "Continue"
+& $wq run-daily >> $logFile 2>&1
 $code = $LASTEXITCODE
+$ErrorActionPreference = "Stop"
 "=== [$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')] WQ_Daily_Data EXIT=$code ===" | Out-File -FilePath $logFile -Append -Encoding utf8
 
 # Prune logs older than 60 days

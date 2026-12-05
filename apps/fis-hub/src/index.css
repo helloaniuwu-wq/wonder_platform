@@ -1906,7 +1906,13 @@ input:checked + .slider:before {
   body, html, #root, .app-layout {
     height: auto !important;
     overflow: visible !important;
-    background: #ffffff !important;
+    background: #FAF8F3 !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
+  #printable-report,
+  #printable-report * {
     -webkit-print-color-adjust: exact !important;
     print-color-adjust: exact !important;
   }
@@ -1957,7 +1963,7 @@ input:checked + .slider:before {
     box-sizing: border-box !important;
     box-shadow: none !important;
     border: none !important;
-    background: #ffffff !important;
+    background: #FAF8F3 !important;
     overflow: visible !important;
   }
 
@@ -1986,7 +1992,7 @@ input:checked + .slider:before {
     font-size: 7.5pt !important;
     color: #78736A !important;
     border-bottom: 0.5pt solid #DFD9CC !important;
-    background: #ffffff !important;
+    background: #FAF8F3 !important;
   }
 
   .xray-print-running-footer > tr > td {
@@ -1996,13 +2002,13 @@ input:checked + .slider:before {
     font-size: 7.5pt !important;
     color: #78736A !important;
     border-top: 0.5pt solid #DFD9CC !important;
-    background: #ffffff !important;
+    background: #FAF8F3 !important;
   }
 
   .xray-print-body-cell {
     padding: 4mm 8mm !important;
     vertical-align: top !important;
-    background: #ffffff !important;
+    background: #FAF8F3 !important;
   }
 
   .no-print {
