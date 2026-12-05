@@ -1368,7 +1368,7 @@ input:checked + .slider:before {
   background: #ffffff;
   color: #1e293b;
   border-radius: 0.5rem;
-  padding: clamp(1.5rem, 4vw, 3.75rem) clamp(1.25rem, 5vw, 5rem);
+  padding: clamp(1.25rem, 3vw, 2.25rem) clamp(1rem, 3.2vw, 2.75rem);
   box-shadow: 0 1.25rem 3.125rem rgba(0,0,0,0.35);
   font-family: var(--font-sans);
   line-height: 1.65;
@@ -1673,33 +1673,33 @@ input:checked + .slider:before {
 .ips-kpi-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-  margin-top: 18px;
+  gap: 10px;
+  margin-top: 14px;
 }
 .ips-kpi-card {
   background: #FFFFFF;
   border: 1px solid #DFDBD2;
   border-top: 3px solid #1E4D3B;
   border-radius: 4px;
-  padding: 14px 14px 12px;
+  padding: 11px 12px 10px;
 }
 .ips-kpi-card.bronze { border-top-color: #9A6F38; }
 .ips-kpi-card.slate { border-top-color: #28547A; }
 .ips-kpi-card.risk { border-top-color: #991B1B; }
 .ips-kpi-label {
-  font-size: 0.7rem;
+  font-size: 0.68rem;
   font-weight: 700;
-  letter-spacing: 0.08em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
   color: #78736A;
-  margin-bottom: 6px;
+  margin-bottom: 4px;
 }
 .ips-kpi-value {
   font-family: var(--font-display);
-  font-size: 1.65rem;
+  font-size: clamp(1.15rem, 2vw, 1.48rem);
   font-weight: 700;
   color: #1E4D3B;
-  line-height: 1.15;
+  line-height: 1.18;
   font-variant-numeric: lining-nums tabular-nums;
 }
 .ips-kpi-sub {
@@ -1778,25 +1778,25 @@ input:checked + .slider:before {
   background: #1E4D3B;
   color: #FAF8F3;
   font-weight: 600;
-  padding: 8px 8px;
+  padding: 6px 8px;
   text-align: left;
-  font-size: 0.74rem;
-  letter-spacing: 0.03em;
+  font-size: 0.73rem;
+  letter-spacing: 0.02em;
   white-space: normal;
   word-break: break-word;
   overflow-wrap: break-word;
-  line-height: 1.35;
+  line-height: 1.32;
 }
 .ips-table tbody td {
   background: #FFFFFF;
-  padding: 8px 8px;
+  padding: 6px 8px;
   border-bottom: 1px solid #EFECE4;
   color: #141413;
   vertical-align: top;
   white-space: normal;
   word-break: break-word;
   overflow-wrap: anywhere;
-  line-height: 1.4;
+  line-height: 1.38;
 }
 .ips-table tbody tr:hover td {
   background: #FFFFFF;
@@ -2026,16 +2026,72 @@ input:checked + .slider:before {
 
   .ips-table thead th {
     position: static !important;
+    padding: 5px 6px !important;
+    font-size: 7.5pt !important;
+    line-height: 1.3 !important;
   }
 
+  .ips-table tbody td,
+  .ips-table tfoot td {
+    padding: 5px 6px !important;
+    font-size: 7.8pt !important;
+    line-height: 1.35 !important;
+  }
+
+  .ips-chapter {
+    margin-bottom: 16px !important;
+  }
+
+  .ips-chapter-title {
+    font-size: 1.15rem !important;
+  }
+
+  .ips-prose {
+    font-size: 8.8pt !important;
+    line-height: 1.55 !important;
+  }
+
+  .ips-kpi-grid {
+    gap: 8px !important;
+    margin-top: 10px !important;
+  }
+
+  .ips-kpi-card {
+    padding: 8px 10px !important;
+  }
+
+  .ips-kpi-label {
+    font-size: 6.8pt !important;
+    margin-bottom: 3px !important;
+  }
+
+  .ips-kpi-value {
+    font-size: 1.18rem !important;
+  }
+
+  .ips-callout {
+    padding: 8px 12px !important;
+    font-size: 8.5pt !important;
+    line-height: 1.5 !important;
+    margin-bottom: 10px !important;
+  }
+
+  .ips-chart-box {
+    padding: 8px 10px !important;
+    margin-bottom: 10px !important;
+  }
+
+  .ips-chart-box .recharts-responsive-container {
+    max-height: 215px !important;
+  }
+
+  /* 仅对单行/小卡片/图表防跨页折断；允许长表格与长文本块自然分页，避免大块留白 */
   .ips-table tr,
+  .ips-kpi-card,
   .ips-kpi-grid,
-  .ips-callout,
   .ips-chart-box,
   .ips-block-keep,
-  .page-break-inside-avoid,
-  .milestone-table,
-  .insurance-chapter-grid {
+  .page-break-inside-avoid {
     break-inside: avoid;
     page-break-inside: avoid;
   }
