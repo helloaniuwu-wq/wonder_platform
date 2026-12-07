@@ -113,6 +113,7 @@ const FundQuantView = ({
   const [onlyAdminCore, setOnlyAdminCore] = useState(false);
   const [sortKey, setSortKey] = useState('quant_score');
   const [sortOrder, setSortOrder] = useState('desc');
+  const [tableExpanded, setTableExpanded] = useState(false);
 
   const enrichedFunds = useMemo(
     () =>
@@ -635,7 +636,36 @@ const FundQuantView = ({
 
       {/* Quant Screener Table */}
       <div className="glass-card" style={{ padding: 0, overflow: 'hidden' }}>
-        <div className="table-container" style={{ maxHeight: '640px', overflowY: 'auto' }}>
+        <div className="table-matrix-toolbar">
+          <span>
+            {lang === 'en'
+              ? `${rows.length} funds · Sticky header & first column`
+              : `共 ${rows.length} 只基金 · 表头与首列已固定 · 支持横向滑动对比指标`}
+          </span>
+          <button
+            type="button"
+            className="btn-toggle-table-expand"
+            onClick={() => setTableExpanded((prev) => !prev)}
+            title={
+              lang === 'en'
+                ? tableExpanded
+                  ? 'Restore fixed viewport'
+                  : 'Expand all rows'
+                : tableExpanded
+                ? '恢复固定表头自适应双向视口'
+                : '展开全部行完整纵向呈现'
+            }
+          >
+            {tableExpanded
+              ? lang === 'en'
+                ? '▲ Freeze Viewport'
+                : '▲ 固定表头视口'
+              : lang === 'en'
+              ? '⛶ Expand All'
+              : '⛶ 展开全部行'}
+          </button>
+        </div>
+        <div className={`table-container table-sticky-matrix${tableExpanded ? ' expanded-full' : ''}`}>
           <table>
             <thead>
               <tr>
@@ -697,7 +727,7 @@ const FundQuantView = ({
                   const inLabBasket = labBasketIds.includes(fundLabId);
                   return (
                     <tr key={f.slug}>
-                      <td style={{ minWidth: '240px', maxWidth: '340px' }}>
+                      <td className="fund-name-col">
                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                           <button
                             type="button"

@@ -1,5 +1,6 @@
 import React from 'react';
 import { parseInlineTokens, parseMarkdownBlocks } from '../utils/markdownParser';
+import { inferColumnMeta } from '../utils/tableFormat';
 
 function InlineContent({ text }) {
   const tokens = parseInlineTokens(text);
@@ -129,68 +130,39 @@ export default function MarkdownReport({ content }) {
         }
 
         if (block.type === 'table') {
+          const colMeta = inferColumnMeta(block.headers, block.rows);
+          const colClass = (meta) =>
+            meta.isNumeric ? 'fis-col-num' : meta.align === 'center' ? 'fis-col-center' : 'fis-col-text';
           return (
-            <div
-              key={idx}
-              style={{
-                overflowX: 'auto',
-                margin: '4px 0',
-                borderRadius: '6px',
-                border: '1px solid var(--border-subtle)',
-              }}
-            >
-              <table
-                style={{
-                  width: '100%',
-                  borderCollapse: 'collapse',
-                  fontSize: '0.83rem',
-                  lineHeight: '1.5',
-                }}
-              >
+            <div key={idx} className="fis-report-table-wrap">
+              <table className="fis-report-table">
                 <thead>
-                  <tr style={{ background: 'var(--bg-secondary, rgba(0, 0, 0, 0.04))' }}>
-                    {block.headers.map((h, hIdx) => (
-                      <th
-                        key={hIdx}
-                        style={{
-                          padding: '9px 12px',
-                          textAlign: hIdx === 0 ? 'left' : 'right',
-                          fontWeight: 700,
-                          color: 'var(--text-primary)',
-                          borderBottom: '1px solid var(--border-subtle)',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        <InlineContent text={h} />
-                      </th>
-                    ))}
+                  <tr>
+                    {block.headers.map((h, hIdx) => {
+                      const meta = colMeta[hIdx] || { align: 'left', isNumeric: false };
+                      return (
+                        <th key={hIdx} className={colClass(meta)}>
+                          <InlineContent text={h} />
+                        </th>
+                      );
+                    })}
                   </tr>
                 </thead>
                 <tbody>
                   {block.rows.map((row, rIdx) => (
-                    <tr
-                      key={rIdx}
-                      style={{
-                        background: rIdx % 2 === 1 ? 'rgba(128, 128, 128, 0.03)' : 'transparent',
-                      }}
-                    >
-                      {block.headers.map((_, cIdx) => (
-                        <td
-                          key={cIdx}
-                          style={{
-                            padding: '8px 12px',
-                            textAlign: cIdx === 0 ? 'left' : 'right',
-                            borderBottom:
-                              rIdx === block.rows.length - 1
-                                ? 'none'
-                                : '1px solid var(--border-subtle)',
-                            color: cIdx === 0 ? 'var(--text-primary)' : 'var(--text-secondary)',
-                            fontVariantNumeric: cIdx === 0 ? 'normal' : 'tabular-nums',
-                          }}
-                        >
-                          <InlineContent text={row[cIdx] ?? ''} />
-                        </td>
-                      ))}
+                    <tr key={rIdx}>
+                      {block.headers.map((_, cIdx) => {
+                        const meta = colMeta[cIdx] || { align: 'left', isNumeric: false };
+                        return (
+                          <td
+                            key={cIdx}
+                            className={colClass(meta)}
+                            style={cIdx === 0 ? { fontWeight: 600 } : undefined}
+                          >
+                            <InlineContent text={row[cIdx] ?? ''} />
+                          </td>
+                        );
+                      })}
                     </tr>
                   ))}
                 </tbody>

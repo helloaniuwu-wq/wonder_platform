@@ -17,6 +17,7 @@ import {
 } from 'recharts';
 import { useLang } from '../i18n/langCore';
 import { canViewInternalWarnings } from '../utils/auth';
+import { inferColumnMeta } from '../utils/tableFormat';
 
 const MEDAL_STYLE = {
   Gold: { bg: 'rgba(217, 119, 6, 0.16)', color: '#d97706', border: 'rgba(217, 119, 6, 0.4)' },
@@ -185,26 +186,39 @@ function SimpleMarkdown({ content }) {
         bodyRows.push(parseRow(lines[i]));
         i++;
       }
+      const colMeta = inferColumnMeta(headers, bodyRows);
+      const colClass = (meta) =>
+        meta.isNumeric ? 'fis-col-num' : meta.align === 'center' ? 'fis-col-center' : 'fis-col-text';
       blocks.push(
-        <div key={`tbl-${i}`} style={{ overflowX: 'auto', margin: '10px 0' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.82rem' }}>
+        <div key={`tbl-${i}`} className="fis-report-table-wrap">
+          <table className="fis-report-table">
             <thead>
-              <tr style={{ background: 'var(--surface-subtle)', borderBottom: '1px solid var(--border-subtle)' }}>
-                {headers.map((h, hi) => (
-                  <th key={hi} style={{ padding: '7px 10px', textAlign: 'left', fontWeight: 700, whiteSpace: 'nowrap' }}>
-                    {renderInline(h)}
-                  </th>
-                ))}
+              <tr>
+                {headers.map((h, hi) => {
+                  const meta = colMeta[hi] || { align: 'left', isNumeric: false };
+                  return (
+                    <th key={hi} className={colClass(meta)}>
+                      {renderInline(h)}
+                    </th>
+                  );
+                })}
               </tr>
             </thead>
             <tbody>
               {bodyRows.map((row, ri) => (
-                <tr key={ri} style={{ borderBottom: '1px solid var(--border-subtle)' }}>
-                  {headers.map((_, ci) => (
-                    <td key={ci} style={{ padding: '7px 10px', verticalAlign: 'top', lineHeight: 1.5 }}>
-                      {renderInline(row[ci] ?? '')}
-                    </td>
-                  ))}
+                <tr key={ri}>
+                  {headers.map((_, ci) => {
+                    const meta = colMeta[ci] || { align: 'left', isNumeric: false };
+                    return (
+                      <td
+                        key={ci}
+                        className={colClass(meta)}
+                        style={ci === 0 ? { fontWeight: 600 } : undefined}
+                      >
+                        {renderInline(row[ci] ?? '')}
+                      </td>
+                    );
+                  })}
                 </tr>
               ))}
             </tbody>

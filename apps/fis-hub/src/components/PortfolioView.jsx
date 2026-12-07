@@ -930,13 +930,13 @@ const PortfolioView = ({
                 <thead>
                   <tr>
                     <th>ASSET / ISIN</th>
-                    <th>ALLOCATION (%)</th>
-                    <th>SHARES</th>
-                    <th>AVG COST</th>
-                    <th>PRICE</th>
-                    <th>VALUE</th>
-                    {hasDividends && <th>DIVIDENDS</th>}
-                    <th>PNL</th>
+                    <th className="table-num">ALLOCATION (%)</th>
+                    <th className="table-num">SHARES</th>
+                    <th className="table-num">AVG COST</th>
+                    <th className="table-num">PRICE</th>
+                    <th className="table-num">VALUE</th>
+                    {hasDividends && <th className="table-num">DIVIDENDS</th>}
+                    <th className="table-num">PNL</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -976,13 +976,16 @@ const PortfolioView = ({
                                 minBlockSize: 'auto',
                               }}
                             >
-                              <span style={{ textDecoration: 'underline', textDecorationColor: 'rgba(128,128,128,0.35)', textUnderlineOffset: '3px' }}>
+                              <span
+                                title={displayName}
+                                style={{ textDecoration: 'underline', textDecorationColor: 'rgba(128,128,128,0.35)', textUnderlineOffset: '3px' }}
+                              >
                                 {displayName}
                               </span>
                               <ArrowUpRight size={13} style={{ flexShrink: 0, opacity: 0.78 }} aria-hidden="true" />
                             </button>
                           ) : (
-                            <span style={{ color: itemColor, fontWeight: 700 }}>
+                            <span title={displayName} style={{ color: itemColor, fontWeight: 700 }}>
                               {displayName}
                             </span>
                           )}
@@ -1006,15 +1009,15 @@ const PortfolioView = ({
                           </div>
                         </div>
                       </td>
-                      <td style={{ fontWeight: 700, color: 'var(--accent-color)', fontFamily: 'var(--font-mono)' }}>
+                      <td className="table-num" style={{ fontWeight: 700, color: 'var(--accent-color)' }}>
                         {data.total_nav > 0 ? `${(asset.market_value / data.total_nav * 100).toFixed(1)}%` : '0.0%'}
                       </td>
-                      <td style={{ fontFamily: 'var(--font-mono)' }}>
+                      <td className="table-num">
                         {isCash
                           ? Number(asset.shares || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })
                           : Number(asset.shares || 0).toLocaleString(undefined, { maximumFractionDigits: 4 })}
                       </td>
-                      <td style={{ fontFamily: 'var(--font-mono)' }}>
+                      <td className="table-num">
                         {isCash ? (
                           <span style={{ color: 'var(--text-muted)' }}>—</span>
                         ) : asset.total_cost && asset.shares ? (
@@ -1023,10 +1026,10 @@ const PortfolioView = ({
                           '-'
                         )}
                       </td>
-                      <td style={{ fontFamily: 'var(--font-mono)' }}>{fmtMoney(asset.price, 1, ccy)}</td>
-                      <td style={{ fontFamily: 'var(--font-mono)', fontWeight: 600 }}>{fmtMoney(asset.market_value, 1, ccy)}</td>
-                      {hasDividends && <td style={{ fontFamily: 'var(--font-mono)' }}>{fmtMoney(asset.dividends, 1, ccy)}</td>}
-                      <td>
+                      <td className="table-num">{fmtMoney(asset.price, 1, ccy)}</td>
+                      <td className="table-num" style={{ fontWeight: 600 }}>{fmtMoney(asset.market_value, 1, ccy)}</td>
+                      {hasDividends && <td className="table-num">{fmtMoney(asset.dividends, 1, ccy)}</td>}
+                      <td className="table-num">
                         {isCash ? (
                           <span style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>—</span>
                         ) : (
@@ -1224,10 +1227,10 @@ const PortfolioView = ({
                     <thead>
                       <tr>
                         <th>ASSET / NAME</th>
-                        <th>SHARES</th>
-                        <th title="Yield on Cost: Based on your average purchase price">YIELD ON COST (YOC)</th>
-                        <th title="Current Yield: Based on today's market price">CURRENT YIELD</th>
-                        <th>EST. ANNUAL INCOME</th>
+                        <th className="table-num">SHARES</th>
+                        <th className="table-num" title="Yield on Cost: Based on your average purchase price">YIELD ON COST (YOC)</th>
+                        <th className="table-num" title="Current Yield: Based on today's market price">CURRENT YIELD</th>
+                        <th className="table-num">EST. ANNUAL INCOME</th>
                         <th>NEXT DIVIDEND</th>
                       </tr>
                     </thead>
@@ -1261,19 +1264,22 @@ const PortfolioView = ({
                                     minBlockSize: 'auto',
                                   }}
                                 >
-                                  <span style={{ textDecoration: 'underline', textDecorationColor: 'rgba(128,128,128,0.35)', textUnderlineOffset: '3px' }}>
+                                  <span
+                                    title={asset.name}
+                                    style={{ textDecoration: 'underline', textDecorationColor: 'rgba(128,128,128,0.35)', textUnderlineOffset: '3px' }}
+                                  >
                                     {asset.name}
                                   </span>
                                   <ArrowUpRight size={13} style={{ flexShrink: 0, opacity: 0.78 }} aria-hidden="true" />
                                 </button>
                               ) : (
-                                <span style={{ color: COLORS[i % COLORS.length], fontWeight: 700 }}>{asset.name}</span>
+                                <span title={asset.name} style={{ color: COLORS[i % COLORS.length], fontWeight: 700 }}>{asset.name}</span>
                               )}
                               <span className="isin-badge">{asset.isin}</span>
                             </div>
                           </td>
-                          <td style={{ fontFamily: 'var(--font-mono)' }}>{Math.floor(asset.shares)}</td>
-                          <td style={{ fontWeight: 700, color: 'var(--accent-color)', fontFamily: 'var(--font-mono)' }}>
+                          <td className="table-num">{Math.floor(asset.shares)}</td>
+                          <td className="table-num" style={{ fontWeight: 700, color: 'var(--accent-color)' }}>
                             {asset.yoc}%
                             {asset.source === 'manual_extrapolation' && (
                               <span
@@ -1293,8 +1299,8 @@ const PortfolioView = ({
                               </span>
                             )}
                           </td>
-                          <td style={{ fontWeight: 700, color: 'var(--accent-secondary)', fontFamily: 'var(--font-mono)' }}>{asset.current_yield}%</td>
-                          <td style={{ fontFamily: 'var(--font-mono)', fontWeight: 600 }}>{fmtMoney(asset.est_annual_income, 1, ccy)}</td>
+                          <td className="table-num" style={{ fontWeight: 700, color: 'var(--accent-secondary)' }}>{asset.current_yield}%</td>
+                          <td className="table-num" style={{ fontWeight: 600 }}>{fmtMoney(asset.est_annual_income, 1, ccy)}</td>
                           <td>
                             {asset.next_date ? (
                               <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
