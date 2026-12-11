@@ -142,6 +142,48 @@ def test_aia_stitching_and_anomaly_detection() -> None:
     assert any(a.startswith("daily_jump:") for a in metrics[0].anomalies)
 
 
+def test_aia_stitching_without_proxy_label_z07_regression() -> None:
+    """Z07_F 场景：整段都是 official_aia 标签、无 proxy_underlying，尾部 adj/nav 重置为 1。"""
+    df = pd.DataFrame(
+        [
+            {"slug": "Z07_F", "nav_date": "2026-11-20", "nav": 7.8385, "adj_nav": 11.5090,
+             "dividend": 0.0, "series_type": "official_aia", "source": "aia_fundinfo2"},
+            {"slug": "Z07_F", "nav_date": "2026-11-23", "nav": 7.8696, "adj_nav": 11.5540,
+             "dividend": 0.0, "series_type": "official_aia", "source": "aia_fundinfo2"},
+            {"slug": "Z07_F", "nav_date": "2026-11-24", "nav": 7.8416, "adj_nav": 11.5130,
+             "dividend": 0.0, "series_type": "official_aia", "source": "aia_fundinfo2"},
+            {"slug": "Z07_F", "nav_date": "2026-11-25", "nav": 7.7458, "adj_nav": 7.7458,
+             "dividend": 0.0, "series_type": "official_aia", "source": "aia_fundinfo2"},
+            {"slug": "Z07_F", "nav_date": "2026-12-09", "nav": 7.9153, "adj_nav": 7.9153,
+             "dividend": 0.0, "series_type": "official_aia", "source": "aia_fundinfo2"},
+        ]
+    )
+    stitched = _stitch_aia_official_onto_proxy(df)
+    scale = 11.5130 / 7.7458
+    tail_1125 = stitched.loc[stitched["nav_date"] == "2026-11-25", "adj_nav"].iloc[0]
+    tail_1209 = stitched.loc[stitched["nav_date"] == "2026-12-09", "adj_nav"].iloc[0]
+    assert abs(tail_1125 - 11.5130) < 1e-4, f"11-25 应平滑接续到 11.513, 实际 {tail_1125}"
+    assert abs(tail_1209 - 7.9153 * scale) < 1e-3, f"12-09 应延续缩放比, 实际 {tail_1209}"
+    daily_ret = tail_1125 / stitched.loc[stitched["nav_date"] == "2026-11-24", "adj_nav"].iloc[0] - 1
+    assert abs(daily_ret) < 0.02, f"接头单日涨跌应 <2%, 实际 {daily_ret:.2%}"
+
+
+def test_aia_stitching_mixed_labels_tier_b() -> None:
+    """历史为 manual_csv 标签 + 官方尾部 official_aia：仍应正确接续。"""
+    df = pd.DataFrame(
+        [
+            {"slug": "Z07_F", "nav_date": "2026-11-21", "nav": 9.0, "adj_nav": 13.2,
+             "dividend": 0.0, "series_type": "manual_csv", "source": "csv:hist.csv"},
+            {"slug": "Z07_F", "nav_date": "2026-11-24", "nav": 7.8416, "adj_nav": 11.5130,
+             "dividend": 0.0, "series_type": "manual_csv", "source": "csv:hist.csv"},
+            {"slug": "Z07_F", "nav_date": "2026-11-25", "nav": 7.7458, "adj_nav": 7.7458,
+             "dividend": 0.0, "series_type": "official_aia", "source": "aia_fundinfo2"},
+        ]
+    )
+    stitched = _stitch_aia_official_onto_proxy(df)
+    assert abs(stitched.loc[stitched["nav_date"] == "2026-11-25", "adj_nav"].iloc[0] - 11.5130) < 1e-4
+
+
 @respx.mock
 def test_d1_packed_series_and_dirty_skip(tmp_path: Path) -> None:
     settings = Settings(

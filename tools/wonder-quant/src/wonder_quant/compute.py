@@ -158,15 +158,21 @@ def _compute_single_fund_metrics(
         tier = "A" if obs_days >= 180 else "C"
 
     anomalies: list[str] = []
-    # Check daily returns for abnormal single-day moves (>15%)
+    # Full-series, adjustment-aware jump scan. The old implementation only inspected the
+    # last 5 bars, so a broken official-AIA tail that aged out of that window (Z07_F on
+    # 2026-11-25, adj_nav -32.7%) produced a silently corrupted series with no anomaly.
+    # Scan the full recent 3Y window on adj_nav (total-return basis), flagging >20% moves.
     daily_rets = adj.pct_change().dropna()
     if len(daily_rets) > 0:
-        recent_tail = daily_rets.iloc[-5:]
-        max_recent = float(recent_tail.abs().max())
-        if max_recent > anomaly_threshold:
-            bad_pos = recent_tail.abs().idxmax()
-            bad_dt = dates.iloc[bad_pos].strftime("%Y-%m-%d")
-            anomalies.append(f"daily_jump:{bad_dt}:{daily_rets.iloc[bad_pos - 1 if bad_pos == len(daily_rets) else bad_pos]:+.2%}")
+        cutoff = dates.iloc[-1] - timedelta(days=365 * 3)
+        window = daily_rets[dates.loc[daily_rets.index] >= cutoff]
+        if len(window) > 0:
+            effective_threshold = max(float(anomaly_threshold), 0.20)
+            bad_pos = window.abs().idxmax()
+            max_move = float(window.loc[bad_pos])
+            if abs(max_move) > effective_threshold:
+                bad_dt = dates.iloc[bad_pos].strftime("%Y-%m-%d")
+                anomalies.append(f"daily_jump:{bad_dt}:{max_move:+.2%}")
 
     ret_1m = _window_return(dates, adj, 30, annualize=False)
     ret_3m = _window_return(dates, adj, 91, annualize=False)
