@@ -487,11 +487,34 @@ async function fetchYahooChart(
     const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
       yahooTicker
     )}?interval=1d&range=${rangeStr}${eventsParam}`;
-    const res = await fetch(url, {
-      headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
-      signal: AbortSignal.timeout(4500),
-    });
-    if (!res.ok) return null;
+    // Yahoo 频繁对 Worker 出口 IP 返回 429（限流）。原实现单次失败即
+    // `return null`，且被外层 catch 静默吞掉，导致价格永久冻结在上次成功日。
+    // 这里对 429/5xx 做短退避重试，并把失败写进日志便于 tail 观测。
+    const MAX_ATTEMPTS = 3;
+    let res: Response | null = null;
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      res = await fetch(url, {
+        headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
+        signal: AbortSignal.timeout(4500),
+      });
+      const retryable = res.status === 429 || res.status >= 500;
+      if (!retryable) break;
+      if (attempt < MAX_ATTEMPTS - 1) {
+        const rawRetry = Number(res.headers.get("Retry-After"));
+        const delay =
+          Number.isFinite(rawRetry) && rawRetry > 0 && rawRetry <= 5
+            ? rawRetry * 1000
+            : 300 * Math.pow(3, attempt); // 300ms → 900ms
+        console.warn(
+          `[yahoo] ${yahooTicker} HTTP ${res.status}, retry ${attempt + 1}/${MAX_ATTEMPTS - 1} in ${delay}ms`
+        );
+        await new Promise((r) => setTimeout(r, delay));
+      }
+    }
+    if (!res || !res.ok) {
+      console.warn(`[yahoo] ${yahooTicker} failed after ${MAX_ATTEMPTS} attempts: HTTP ${res?.status ?? "n/a"}`);
+      return null;
+    }
     const json: any = await res.json();
     const result = json?.chart?.result?.[0];
     if (!result) return null;
@@ -559,7 +582,10 @@ async function fetchYahooChart(
       adjPrices,
       dividends: sanitized.dividends,
     };
-  } catch {
+  } catch (e) {
+    // 不再静默吞错：网络异常、JSON 解析失败等都要在 Worker 日志里可见，
+    // 否则 cron 预热全线失败却无痕，价格停在旧日期无从排查。
+    console.warn(`[yahoo] ${yahooTicker} exception:`, e);
     return null;
   }
 }
@@ -690,6 +716,26 @@ export async function getMarketData(db: D1Database, isin: string): Promise<Marke
           name = yfData.name;
         }
       }
+    }
+  }
+
+  // 2b. Yahoo 抓取失败（限流/异常）时切 Stooq 兜底。
+  // Yahoo 对 Worker 出口 IP 频繁 429，而 Stooq 稳定可用；取最新一日收盘价，
+  // 标记为 fetchedFresh 以便写入 price_cache，避免价格冻结在旧日期。
+  if ((currentPrice === null || currentPrice <= 0) && !skipYf) {
+    try {
+      const stooq = await fetchStooqHistorical(isin);
+      const dates = Object.keys(stooq).sort();
+      if (dates.length > 0) {
+        const latestDate = dates[dates.length - 1];
+        const latestPrice = stooq[latestDate];
+        if (latestPrice > 0) {
+          currentPrice = latestPrice;
+          fetchedFresh = true;
+        }
+      }
+    } catch (e) {
+      console.warn(`[stooq] ${isin} fallback failed:`, e);
     }
   }
 
