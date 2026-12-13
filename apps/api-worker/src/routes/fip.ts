@@ -301,6 +301,54 @@ fipRouter.post("/portfolios/new", async (c) => {
   });
 });
 
+// 必须注册在 /portfolios/:id 之前，否则 PUT /portfolios/reorder 会被 :id 截胡报错 400
+const handleReorderPortfolios = async (c: any) => {
+  const user = await requireUser(c);
+  const body = (await c.req.json().catch(() => ({}))) as { ids?: unknown[]; ordered_ids?: unknown[] };
+  const rawList = Array.isArray(body.ordered_ids)
+    ? body.ordered_ids
+    : Array.isArray(body.ids)
+    ? body.ids
+    : [];
+
+  const seen = new Set<number>();
+  const orderedPids: Array<{ pid: number; order: number }> = [];
+  for (let i = 0; i < rawList.length; i++) {
+    const pid = Number(rawList[i]);
+    if (!Number.isInteger(pid) || pid <= 0 || seen.has(pid)) continue;
+    seen.add(pid);
+    orderedPids.push({ pid, order: orderedPids.length + 1 });
+  }
+
+  const writable: Array<{ pid: number; order: number }> = [];
+  if (user.role === "admin") {
+    writable.push(...orderedPids);
+  } else {
+    for (const item of orderedPids) {
+      try {
+        await assertPortfolioWrite(c, user, item.pid);
+        writable.push(item);
+      } catch {
+        // 跳过无写权限的公开组合，避免顾问/普通用户混排时整批 403
+      }
+    }
+  }
+
+  const stmts = writable.map((item) =>
+    c.env.DB.prepare("UPDATE portfolios SET sort_order = ? WHERE id = ?").bind(item.order, item.pid)
+  );
+  if (stmts.length > 0) {
+    if (typeof (c.env.DB as any).batch === "function") {
+      await c.env.DB.batch(stmts);
+    } else {
+      for (const s of stmts) await s.run();
+    }
+  }
+  return c.json({ status: "success", success: true, updated_count: writable.length });
+};
+fipRouter.post("/portfolios/reorder", handleReorderPortfolios);
+fipRouter.put("/portfolios/reorder", handleReorderPortfolios);
+
 fipRouter.get("/portfolios/:id", async (c) => {
   const id = parsePositiveIntId(c.req.param("id"), "組合 ID");
   const row = await assertPortfolioRead(c, id);
@@ -393,27 +441,6 @@ fipRouter.delete("/portfolios/:id", async (c) => {
 
   return c.json({ success: true, id });
 });
-
-const handleReorderPortfolios = async (c: any) => {
-  const user = await requireUser(c);
-  const body = (await c.req.json()) as { ids?: number[]; ordered_ids?: number[] };
-  const list = Array.isArray(body.ordered_ids) ? body.ordered_ids : Array.isArray(body.ids) ? body.ids : [];
-  for (let i = 0; i < list.length; i++) {
-    const pid = Number(list[i]);
-    if (!Number.isFinite(pid)) continue;
-    await assertPortfolioWrite(c, user, pid);
-  }
-  for (let i = 0; i < list.length; i++) {
-    const pid = Number(list[i]);
-    if (!Number.isFinite(pid)) continue;
-    await c.env.DB.prepare("UPDATE portfolios SET sort_order = ? WHERE id = ?")
-      .bind(i + 1, pid)
-      .run();
-  }
-  return c.json({ status: "success", success: true });
-};
-fipRouter.post("/portfolios/reorder", handleReorderPortfolios);
-fipRouter.put("/portfolios/reorder", handleReorderPortfolios);
 
 // ── Portfolio Report & Stats ───────────────────────────────────────────────
 fipRouter.get("/report/:id", async (c) => {
