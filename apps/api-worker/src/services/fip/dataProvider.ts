@@ -721,15 +721,17 @@ export async function getMarketData(db: D1Database, isin: string): Promise<Marke
 
   // 2b. Yahoo 抓取失败（限流/异常）时切 Stooq 兜底。
   // Yahoo 对 Worker 出口 IP 频繁 429，而 Stooq 稳定可用；取最新一日收盘价，
-  // 标记为 fetchedFresh 以便写入 price_cache，避免价格冻结在旧日期。
+  // 校验日期新鲜度（14 天内）后才标记为 fetchedFresh 落库，避免退市/陈旧标的把旧价写成今日价。
   if ((currentPrice === null || currentPrice <= 0) && !skipYf) {
     try {
-      const stooq = await fetchStooqHistorical(isin);
+      const stooq = await fetchStooqHistorical(meta.ticker || isin);
       const dates = Object.keys(stooq).sort();
       if (dates.length > 0) {
         const latestDate = dates[dates.length - 1];
         const latestPrice = stooq[latestDate];
-        if (latestPrice > 0) {
+        const latestMs = Date.parse(`${latestDate}T00:00:00Z`);
+        const isRecent = Number.isFinite(latestMs) && Date.now() - latestMs <= 14 * 86400 * 1000;
+        if (latestPrice > 0 && isRecent) {
           currentPrice = latestPrice;
           fetchedFresh = true;
         }
@@ -1029,6 +1031,15 @@ export async function getHistoricalSeries(
   return results;
 }
 
+function isDateFreshForTarget(rowDate: string | null | undefined, target: string, maxAgeDays = 14): boolean {
+  if (!rowDate) return true;
+  const dStr = String(rowDate).slice(0, 10);
+  const rowMs = Date.parse(`${dStr}T00:00:00Z`);
+  const targetMs = Date.parse(`${target}T00:00:00Z`);
+  if (!Number.isFinite(rowMs) || !Number.isFinite(targetMs)) return true;
+  return (targetMs - rowMs) / 86400000 <= maxAgeDays;
+}
+
 export async function getHistoricalPrice(
   db: D1Database,
   isin: string,
@@ -1059,36 +1070,77 @@ export async function getHistoricalPrice(
     return px;
   };
 
-  // Check D1 prices / price_cache using index-friendly range condition (idx_prices_isin_date / PK)
+  // 0. Check Wonder Quant packed series first (unadjusted NAV <= target, fresh within 14 days)
+  if (!isin.startsWith("CASH_")) {
+    try {
+      const qFund = await resolveQuantFund(db, isin);
+      if (qFund?.slug) {
+        const qSeries = await getQuantFundSeries(db, qFund.slug);
+        if (qSeries && qSeries.dates.length > 0) {
+          let matchIdx = -1;
+          for (let i = qSeries.dates.length - 1; i >= 0; i--) {
+            if (qSeries.dates[i] <= target && qSeries.nav[i] > 0) {
+              matchIdx = i;
+              break;
+            }
+          }
+          if (matchIdx >= 0 && isDateFreshForTarget(qSeries.dates[matchIdx], target, 14)) {
+            return rememberPrice(Number(qSeries.nav[matchIdx]));
+          }
+        }
+      }
+    } catch {
+      // ignore and fallback
+    }
+  }
+
+  // 1. Check D1 prices / price_cache using index-friendly range condition (idx_prices_isin_date / PK).
+  // 仅当命中的记录距目标日不超过 14 天时才直接返回，防止冻结陈旧快照截胡历史建仓价。
   const nextDay = nextIsoDate(target);
+  let staleFallbackPrice = 0;
   try {
     const row = await db
       .prepare(
-        "SELECT price FROM prices WHERE isin = ? AND date < ? AND price > 0 ORDER BY date DESC LIMIT 1"
+        "SELECT price, date FROM prices WHERE isin = ? AND date < ? AND price > 0 ORDER BY date DESC LIMIT 1"
       )
       .bind(isin, nextDay)
-      .first<{ price: number }>();
-    if (row && row.price > 0) return rememberPrice(Number(row.price));
+      .first<{ price: number; date?: string | null }>();
+    if (row && row.price > 0) {
+      if (isDateFreshForTarget(row.date, target, 14)) {
+        return rememberPrice(Number(row.price));
+      }
+      staleFallbackPrice = Number(row.price);
+    }
 
     const cacheRow = await db
       .prepare(
-        "SELECT price FROM price_cache WHERE isin = ? AND date < ? AND price > 0 ORDER BY date DESC LIMIT 1"
+        "SELECT price, date FROM price_cache WHERE isin = ? AND date < ? AND price > 0 ORDER BY date DESC LIMIT 1"
       )
       .bind(isin, nextDay)
-      .first<{ price: number }>();
-    if (cacheRow && cacheRow.price > 0) return rememberPrice(Number(cacheRow.price));
+      .first<{ price: number; date?: string | null }>();
+    if (cacheRow && cacheRow.price > 0) {
+      if (isDateFreshForTarget(cacheRow.date, target, 14)) {
+        return rememberPrice(Number(cacheRow.price));
+      }
+      if (staleFallbackPrice <= 0) {
+        staleFallbackPrice = Number(cacheRow.price);
+      }
+    }
   } catch {
     // ignore
   }
 
-  // Fetch historical series and pick closest date <= target (or earliest available)
+  // 2. Fetch historical unadjusted series and pick closest date <= target (or earliest available)
   const daysDiff = Math.max(
     30,
     Math.ceil((Date.now() - new Date(target).getTime()) / (86400 * 1000)) + 15
   );
-  const series = await getHistoricalSeries(db, isin, daysDiff);
+  const series = await getHistoricalSeries(db, isin, daysDiff, false);
   const sortedDates = Object.keys(series).sort();
   if (sortedDates.length === 0) {
+    if (staleFallbackPrice > 0) {
+      return rememberPrice(staleFallbackPrice);
+    }
     const md = await getMarketData(db, isin);
     return rememberPrice(md.price || 0);
   }
