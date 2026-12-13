@@ -924,6 +924,62 @@ tbody tr:hover td {
   white-space: nowrap;
 }
 
+/* SOP v2.2 语义化解读卡与可折叠审计区 */
+.fis-sop-callout {
+  margin: 10px 0;
+  padding: 10px 14px;
+  border-radius: 0 8px 8px 0;
+  font-size: 0.85rem;
+  line-height: 1.68;
+}
+
+.fis-sop-callout-default {
+  border-left: 3px solid var(--border-subtle);
+  background: var(--surface-subtle);
+  color: var(--text-secondary);
+}
+
+.fis-sop-callout-takeaway {
+  border-left: 4px solid var(--accent-color);
+  background: color-mix(in srgb, var(--accent-color) 7%, var(--surface-card));
+  color: var(--text-primary);
+}
+
+.fis-sop-callout-meaning {
+  border-left: 4px solid var(--accent-secondary);
+  background: color-mix(in srgb, var(--accent-secondary) 9%, var(--surface-card));
+  color: var(--text-primary);
+}
+
+.fis-sop-details {
+  margin: 14px 0 4px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  overflow: hidden;
+}
+
+.fis-sop-details-summary {
+  padding: 10px 14px;
+  font-size: 0.83rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  cursor: pointer;
+  user-select: none;
+  list-style-position: inside;
+}
+
+.fis-sop-details[open] > .fis-sop-details-summary {
+  border-bottom: 1px solid var(--border-subtle);
+  background: color-mix(in srgb, var(--surface-card) 65%, var(--surface-subtle));
+}
+
+.fis-sop-details-body {
+  padding: 10px 14px;
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+}
+
 /* Sticky first column for mobile horizontal table scrolling */
 @media (max-width: 768px) {
   .table-container th,

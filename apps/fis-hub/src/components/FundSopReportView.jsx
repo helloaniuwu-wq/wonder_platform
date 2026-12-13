@@ -18,6 +18,11 @@ import {
 import { useLang } from '../i18n/langCore';
 import { canViewInternalWarnings } from '../utils/auth';
 import { inferColumnMeta } from '../utils/tableFormat';
+import {
+  classifySopBlockquote,
+  extractDetailsBlocks,
+  parseSopInlineTokens,
+} from '../utils/sopMarkdownUtils';
 
 const MEDAL_STYLE = {
   Gold: { bg: 'rgba(217, 119, 6, 0.16)', color: '#d97706', border: 'rgba(217, 119, 6, 0.4)' },
@@ -35,68 +40,41 @@ const ZONE_STYLE = {
 };
 
 function renderInline(text) {
-  if (!text) return null;
-  const clean = String(text)
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&amp;/g, '&');
-  const parts = clean.split(/(\*\*`[^`]+`\*\*|\*\*[^*]+\*\*|`[^`]+`)/g);
-  return parts.map((p, idx) => {
-    if (p.startsWith('**`') && p.endsWith('`**') && p.length > 5) {
+  const tokens = parseSopInlineTokens(text);
+  if (!tokens.length) return null;
+  const codeStyle = {
+    fontFamily: 'var(--font-mono)',
+    fontSize: '0.84em',
+    padding: '1px 5px',
+    borderRadius: '4px',
+    background: 'var(--surface-subtle)',
+  };
+  return tokens.map((tok, idx) => {
+    if (tok.type === 'bold_code') {
       return (
         <strong key={idx}>
-          <code
-            style={{
-              fontFamily: 'var(--font-mono)',
-              fontSize: '0.84em',
-              padding: '1px 5px',
-              borderRadius: '4px',
-              background: 'var(--surface-subtle)',
-            }}
-          >
-            {p.slice(3, -3)}
-          </code>
+          <code style={codeStyle}>{tok.value}</code>
         </strong>
       );
     }
-    if (p.startsWith('**') && p.endsWith('**') && p.length > 4) {
-      const inner = p.slice(2, -2);
-      if (inner.startsWith('`') && inner.endsWith('`') && inner.length > 2) {
-        return (
-          <strong key={idx}>
-            <code
-              style={{
-                fontFamily: 'var(--font-mono)',
-                fontSize: '0.84em',
-                padding: '1px 5px',
-                borderRadius: '4px',
-                background: 'var(--surface-subtle)',
-              }}
-            >
-              {inner.slice(1, -1)}
-            </code>
-          </strong>
-        );
-      }
-      return <strong key={idx}>{inner}</strong>;
-    }
-    if (p.startsWith('`') && p.endsWith('`') && p.length > 2) {
+    if (tok.type === 'code') {
       return (
-        <code
-          key={idx}
-          style={{
-            fontFamily: 'var(--font-mono)',
-            fontSize: '0.84em',
-            padding: '1px 5px',
-            borderRadius: '4px',
-            background: 'var(--surface-subtle)',
-          }}
-        >
-          {p.slice(1, -1)}
+        <code key={idx} style={codeStyle}>
+          {tok.value}
         </code>
       );
     }
-    return <React.Fragment key={idx}>{p}</React.Fragment>;
+    if (tok.type === 'bold') {
+      return <strong key={idx}>{tok.value}</strong>;
+    }
+    if (tok.type === 'italic') {
+      return (
+        <em key={idx} style={{ fontStyle: 'italic', color: 'var(--text-secondary)' }}>
+          {tok.value}
+        </em>
+      );
+    }
+    return <React.Fragment key={idx}>{tok.value}</React.Fragment>;
   });
 }
 
@@ -251,45 +229,69 @@ function SimpleMarkdown({ content }) {
       i++;
       continue;
     }
-    // Blockquote
+    // Native collapsible <details> block
+    if (/^<details\b/i.test(line.trim())) {
+      const { summary, body, isOpen, nextIdx } = extractDetailsBlocks(lines, i);
+      blocks.push(
+        <details key={`det-${i}`} className="fis-sop-details" open={isOpen || undefined}>
+          <summary className="fis-sop-details-summary">{renderInline(summary)}</summary>
+          <div className="fis-sop-details-body">
+            <SimpleMarkdown content={body} />
+          </div>
+        </details>
+      );
+      i = nextIdx;
+      continue;
+    }
+    // Blockquote (semantic callout cards)
     if (line.trim().startsWith('>')) {
       const qLines = [];
       while (i < lines.length && lines[i].trim().startsWith('>')) {
         qLines.push(lines[i].replace(/^\s*>\s?/, ''));
         i++;
       }
+      const kind = classifySopBlockquote(qLines);
+      const nonEmptyLines = qLines.filter((ql) => ql.trim() !== '');
       blocks.push(
-        <blockquote
-          key={`q-${i}`}
-          style={{
-            margin: '8px 0',
-            padding: '8px 12px',
-            borderLeft: '3px solid var(--accent-color)',
-            background: 'var(--surface-subtle)',
-            borderRadius: '0 6px 6px 0',
-            fontSize: '0.83rem',
-            lineHeight: 1.6,
-            color: 'var(--text-secondary)',
-          }}
-        >
-          {qLines.map((ql, qi) => (
-            <div key={qi}>{renderInline(ql)}</div>
+        <blockquote key={`q-${i}`} className={`fis-sop-callout fis-sop-callout-${kind}`}>
+          {nonEmptyLines.map((ql, qi) => (
+            <div key={qi} style={qi > 0 ? { marginTop: '4px' } : undefined}>
+              {renderInline(ql)}
+            </div>
           ))}
         </blockquote>
       );
       continue;
     }
-    // Unordered or ordered list
-    if (/^\s*(?:[-*+]|\d+\.)\s+/.test(line)) {
+    // Ordered list
+    if (/^\s*\d+\.\s+/.test(line)) {
       const listItems = [];
-      while (i < lines.length && /^\s*(?:[-*+]|\d+\.)\s+/.test(lines[i])) {
-        listItems.push(lines[i].replace(/^\s*(?:[-*+]|\d+\.)\s+/, ''));
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        listItems.push(lines[i].replace(/^\s*\d+\.\s+/, ''));
         i++;
       }
       blocks.push(
-        <ul key={`ul-${i}`} style={{ margin: '6px 0', paddingLeft: '20px', fontSize: '0.84rem', lineHeight: 1.65 }}>
+        <ol key={`ol-${i}`} style={{ margin: '6px 0', paddingLeft: '22px', fontSize: '0.85rem', lineHeight: 1.7 }}>
           {listItems.map((li, lidx) => (
-            <li key={lidx} style={{ marginBottom: '3px' }}>
+            <li key={lidx} style={{ marginBottom: '4px', listStyleType: 'decimal' }}>
+              {renderInline(li)}
+            </li>
+          ))}
+        </ol>
+      );
+      continue;
+    }
+    // Unordered list
+    if (/^\s*[-*+]\s+/.test(line)) {
+      const listItems = [];
+      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+        listItems.push(lines[i].replace(/^\s*[-*+]\s+/, ''));
+        i++;
+      }
+      blocks.push(
+        <ul key={`ul-${i}`} style={{ margin: '6px 0', paddingLeft: '20px', fontSize: '0.85rem', lineHeight: 1.7 }}>
+          {listItems.map((li, lidx) => (
+            <li key={lidx} style={{ marginBottom: '4px', listStyleType: 'disc' }}>
               {renderInline(li)}
             </li>
           ))}
