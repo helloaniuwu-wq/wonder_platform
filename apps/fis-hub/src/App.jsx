@@ -17,6 +17,7 @@ import ClientInfoModal from './components/ClientInfoModal';
 import ILPEnrollmentBonusModal from './components/ILPEnrollmentBonusModal';
 import { authStorage, authHeaders } from './utils/auth';
 import { apiFetch } from './api/client';
+import { applyPortfolioOrder, loadLocalPortfolioOrder } from './utils/portfolioOrder';
 import AuthModal from './components/AuthModal';
 import AdminPanel from './components/AdminPanel';
 import AdvisorClientsPanel from './components/AdvisorClientsPanel';
@@ -665,18 +666,23 @@ function App() {
   const sectorData = React.useMemo(() => buildSectorData(data), [data]);
   const top10Data = React.useMemo(() => buildTop10Data(data), [data]);
 
-  const fetchPortfolios = () => {
+  const fetchPortfolios = (userOverride) => {
+    const effectiveUser = userOverride !== undefined ? userOverride : currentUser;
     apiFetch('/api/portfolios')
       .then(res => res.json())
       .then(list => {
-        setPortfolios(list);
+        const orderedList =
+          effectiveUser?.role === 'admin'
+            ? list
+            : applyPortfolioOrder(list, loadLocalPortfolioOrder(effectiveUser));
+        setPortfolios(orderedList);
         setActiveId(currentId => {
-          if (!currentId && list.length > 0) return list[0].id;
+          if (!currentId && orderedList.length > 0) return orderedList[0].id;
           // If the current active ID is no longer in the list, fallback to first
-          if (currentId && !list.find(p => p.id === currentId)) {
-            return list.length > 0 ? list[0].id : null;
+          if (currentId && !orderedList.find(p => p.id === currentId)) {
+            return orderedList.length > 0 ? orderedList[0].id : null;
           }
-          if (list.length === 0) return null;
+          if (orderedList.length === 0) return null;
           return currentId;
         });
       })
@@ -691,14 +697,14 @@ function App() {
     setCurrentUser(user);
     setAuthModalOpen(false);
     // Token is now in localStorage — re-fetch portfolios so admin/advisor sees all
-    setTimeout(() => fetchPortfolios(), 100);
+    setTimeout(() => fetchPortfolios(user), 100);
   };
 
   const handleLogout = () => {
     authStorage.clear();
     setCurrentUser(null);
     // Re-fetch without token to show only public portfolios
-    setTimeout(() => fetchPortfolios(), 100);
+    setTimeout(() => fetchPortfolios(null), 100);
   };
 
   // 切换组合时的状态重置：渲染期按 activeId 比较（React 官方推荐的「按 key 重置状态」写法），

@@ -879,6 +879,27 @@ export function sanitizeQuantSeries(
     }
   }
 
+  // Step 2.5: Repair adjustment-factor breaks. The official-AIA daily snapshots write
+  // adj_nav = nav, so when they append onto a dividend-adjusted history the ratio snaps
+  // back to 1.0 and adj_nav collapses (Z07_F 2026-11-25: -32.7%) while nav stays smooth.
+  // A >20% adj_nav jump with a <5% nav move is a data defect, not a real price move:
+  // rescale the whole trailing segment onto the pre-break adjusted level.
+  for (let i = 1; i < n; i++) {
+    const adjPrev = adj[i - 1];
+    const adjCur = adj[i];
+    const navPrev = nav[i - 1];
+    const navCur = nav[i];
+    if (!(adjPrev > 0 && adjCur > 0 && navPrev > 0 && navCur > 0)) continue;
+    if (Math.abs(adjCur / adjPrev - 1) <= 0.20) continue;
+    if (Math.abs(navCur / navPrev - 1) > 0.05) continue;
+    const scale = adjPrev / adjCur;
+    if (!Number.isFinite(scale) || scale <= 0 || scale > 10) continue;
+    for (let j = i; j < n; j++) {
+      adj[j] = Number((adj[j] * scale).toFixed(6));
+    }
+    break;
+  }
+
   // Step 3: Guard single-bar minor-unit dividends on major-unit NAV (or impossible >25% single dividend)
   const navByDate = new Map<string, number>();
   for (let i = 0; i < n; i++) navByDate.set(dates[i], nav[i]);

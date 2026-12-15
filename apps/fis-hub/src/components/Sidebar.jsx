@@ -2,6 +2,8 @@ import React, { useState, useRef } from 'react';
 import { Briefcase, Activity, Copy, Database, Compass, Plus, Trash2, Users, UserCheck, GripVertical, Link, BookOpen, X, ShieldCheck, FileText } from 'lucide-react';
 import ILPSettingsModal from './ILPSettingsModal';
 import { useLang } from '../i18n/langCore';
+import { apiFetch } from '../api/client';
+import { saveLocalPortfolioOrder } from '../utils/portfolioOrder';
 
 /**
  * Sidebar component — Nordic Gallery Catalog & Off-canvas Drawer on Tablet/Mobile.
@@ -58,28 +60,44 @@ const Sidebar = ({
     e.preventDefault();
     setDropTarget(null);
     const fromId = dragId.current;
+    dragId.current   = null;
+    dragOver.current = null;
     if (!fromId || fromId === targetId) return;
 
+    const prevList = portfolios;
     const newList = [...portfolios];
     const fromIdx = newList.findIndex(p => p.id === fromId);
     const toIdx   = newList.findIndex(p => p.id === targetId);
+    if (fromIdx === -1 || toIdx === -1) return;
     newList.splice(fromIdx, 1);
-    newList.splice(toIdx, 0, portfolios[fromIdx]);
+    newList.splice(toIdx, 0, prevList[fromIdx]);
 
     setPortfolios(newList);
 
-    try {
-      await fetch('/api/portfolios/reorder', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ordered_ids: newList.map(p => p.id) })
-      });
-    } catch (err) {
-      console.error('排序保存失败:', err);
+    const orderedIds = newList.map(p => p.id);
+    if (!isAdmin) {
+      saveLocalPortfolioOrder(currentUser, orderedIds);
     }
 
-    dragId.current   = null;
-    dragOver.current = null;
+    if (currentUser) {
+      try {
+        const res = await apiFetch('/api/portfolios/reorder', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ordered_ids: orderedIds })
+        });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
+      } catch (err) {
+        if (isAdmin) {
+          setPortfolios(prevList);
+          console.error('排序保存失败:', err);
+        } else {
+          console.warn('云端排序同步失败，已保留本地排序:', err);
+        }
+      }
+    }
   };
 
   const handleDragEnd = () => {

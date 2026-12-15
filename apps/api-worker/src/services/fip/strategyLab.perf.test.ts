@@ -259,4 +259,30 @@ describe("StrategyLab performance, Yahoo dedup & sanitizeQuantSeries", () => {
     expect(dirtyOut.nav[4]).toBeGreaterThan(10.15);
     expect(dirtyOut.nav[4]).toBeLessThan(10.35);
   });
+
+  it("repairs an adj_nav adjustment-factor break (Z07_F 2026-11-25) without touching smooth nav", () => {
+    const dates = [
+      "2026-11-20", "2026-11-23", "2026-11-24", "2026-11-25", "2026-11-30", "2026-12-09",
+    ];
+    const nav = [7.8385, 7.8696, 7.8416, 7.7458, 7.9273, 7.9153];
+    // History is dividend-adjusted (~1.468x); the official snapshots append adj_nav = nav.
+    const adj = [11.5090, 11.5540, 11.5130, 7.7458, 7.9273, 7.9153];
+    const out = sanitizeQuantSeries(dates, nav, adj, {});
+    const scale = 11.5130 / 7.7458;
+
+    expect(out.nav).toEqual(nav);
+    expect(out.adj_nav[3]).toBeCloseTo(11.5130, 4);
+    expect(out.adj_nav[5]).toBeCloseTo(7.9153 * scale, 4);
+    // Adjusted tail day-over-day move should track nav, not collapse 32%.
+    const tailRet = out.adj_nav[3] / out.adj_nav[2] - 1;
+    expect(Math.abs(tailRet)).toBeLessThan(0.02);
+  });
+
+  it("does not mistake a real >20% nav plunge for an adjustment break", () => {
+    const dates = ["2026-01-01", "2026-01-02", "2026-01-05", "2026-01-06"];
+    const nav = [10, 10, 7.5, 7.6];
+    const out = sanitizeQuantSeries(dates, nav, [...nav], {});
+    expect(out.adj_nav[2]).toBeCloseTo(7.5, 4);
+    expect(out.nav[2]).toBeCloseTo(7.5, 4);
+  });
 });

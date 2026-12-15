@@ -487,11 +487,34 @@ async function fetchYahooChart(
     const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(
       yahooTicker
     )}?interval=1d&range=${rangeStr}${eventsParam}`;
-    const res = await fetch(url, {
-      headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
-      signal: AbortSignal.timeout(4500),
-    });
-    if (!res.ok) return null;
+    // Yahoo 频繁对 Worker 出口 IP 返回 429（限流）。原实现单次失败即
+    // `return null`，且被外层 catch 静默吞掉，导致价格永久冻结在上次成功日。
+    // 这里对 429/5xx 做短退避重试，并把失败写进日志便于 tail 观测。
+    const MAX_ATTEMPTS = 3;
+    let res: Response | null = null;
+    for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt++) {
+      res = await fetch(url, {
+        headers: { "User-Agent": USER_AGENT, Accept: "application/json" },
+        signal: AbortSignal.timeout(4500),
+      });
+      const retryable = res.status === 429 || res.status >= 500;
+      if (!retryable) break;
+      if (attempt < MAX_ATTEMPTS - 1) {
+        const rawRetry = Number(res.headers.get("Retry-After"));
+        const delay =
+          Number.isFinite(rawRetry) && rawRetry > 0 && rawRetry <= 5
+            ? rawRetry * 1000
+            : 300 * Math.pow(3, attempt); // 300ms → 900ms
+        console.warn(
+          `[yahoo] ${yahooTicker} HTTP ${res.status}, retry ${attempt + 1}/${MAX_ATTEMPTS - 1} in ${delay}ms`
+        );
+        await new Promise((r) => setTimeout(r, delay));
+      }
+    }
+    if (!res || !res.ok) {
+      console.warn(`[yahoo] ${yahooTicker} failed after ${MAX_ATTEMPTS} attempts: HTTP ${res?.status ?? "n/a"}`);
+      return null;
+    }
     const json: any = await res.json();
     const result = json?.chart?.result?.[0];
     if (!result) return null;
@@ -559,7 +582,10 @@ async function fetchYahooChart(
       adjPrices,
       dividends: sanitized.dividends,
     };
-  } catch {
+  } catch (e) {
+    // 不再静默吞错：网络异常、JSON 解析失败等都要在 Worker 日志里可见，
+    // 否则 cron 预热全线失败却无痕，价格停在旧日期无从排查。
+    console.warn(`[yahoo] ${yahooTicker} exception:`, e);
     return null;
   }
 }
@@ -690,6 +716,28 @@ export async function getMarketData(db: D1Database, isin: string): Promise<Marke
           name = yfData.name;
         }
       }
+    }
+  }
+
+  // 2b. Yahoo 抓取失败（限流/异常）时切 Stooq 兜底。
+  // Yahoo 对 Worker 出口 IP 频繁 429，而 Stooq 稳定可用；取最新一日收盘价，
+  // 校验日期新鲜度（14 天内）后才标记为 fetchedFresh 落库，避免退市/陈旧标的把旧价写成今日价。
+  if ((currentPrice === null || currentPrice <= 0) && !skipYf) {
+    try {
+      const stooq = await fetchStooqHistorical(meta.ticker || isin);
+      const dates = Object.keys(stooq).sort();
+      if (dates.length > 0) {
+        const latestDate = dates[dates.length - 1];
+        const latestPrice = stooq[latestDate];
+        const latestMs = Date.parse(`${latestDate}T00:00:00Z`);
+        const isRecent = Number.isFinite(latestMs) && Date.now() - latestMs <= 14 * 86400 * 1000;
+        if (latestPrice > 0 && isRecent) {
+          currentPrice = latestPrice;
+          fetchedFresh = true;
+        }
+      }
+    } catch (e) {
+      console.warn(`[stooq] ${isin} fallback failed:`, e);
     }
   }
 
@@ -983,6 +1031,15 @@ export async function getHistoricalSeries(
   return results;
 }
 
+function isDateFreshForTarget(rowDate: string | null | undefined, target: string, maxAgeDays = 14): boolean {
+  if (!rowDate) return true;
+  const dStr = String(rowDate).slice(0, 10);
+  const rowMs = Date.parse(`${dStr}T00:00:00Z`);
+  const targetMs = Date.parse(`${target}T00:00:00Z`);
+  if (!Number.isFinite(rowMs) || !Number.isFinite(targetMs)) return true;
+  return (targetMs - rowMs) / 86400000 <= maxAgeDays;
+}
+
 export async function getHistoricalPrice(
   db: D1Database,
   isin: string,
@@ -1013,36 +1070,77 @@ export async function getHistoricalPrice(
     return px;
   };
 
-  // Check D1 prices / price_cache using index-friendly range condition (idx_prices_isin_date / PK)
+  // 0. Check Wonder Quant packed series first (unadjusted NAV <= target, fresh within 14 days)
+  if (!isin.startsWith("CASH_")) {
+    try {
+      const qFund = await resolveQuantFund(db, isin);
+      if (qFund?.slug) {
+        const qSeries = await getQuantFundSeries(db, qFund.slug);
+        if (qSeries && qSeries.dates.length > 0) {
+          let matchIdx = -1;
+          for (let i = qSeries.dates.length - 1; i >= 0; i--) {
+            if (qSeries.dates[i] <= target && qSeries.nav[i] > 0) {
+              matchIdx = i;
+              break;
+            }
+          }
+          if (matchIdx >= 0 && isDateFreshForTarget(qSeries.dates[matchIdx], target, 14)) {
+            return rememberPrice(Number(qSeries.nav[matchIdx]));
+          }
+        }
+      }
+    } catch {
+      // ignore and fallback
+    }
+  }
+
+  // 1. Check D1 prices / price_cache using index-friendly range condition (idx_prices_isin_date / PK).
+  // 仅当命中的记录距目标日不超过 14 天时才直接返回，防止冻结陈旧快照截胡历史建仓价。
   const nextDay = nextIsoDate(target);
+  let staleFallbackPrice = 0;
   try {
     const row = await db
       .prepare(
-        "SELECT price FROM prices WHERE isin = ? AND date < ? AND price > 0 ORDER BY date DESC LIMIT 1"
+        "SELECT price, date FROM prices WHERE isin = ? AND date < ? AND price > 0 ORDER BY date DESC LIMIT 1"
       )
       .bind(isin, nextDay)
-      .first<{ price: number }>();
-    if (row && row.price > 0) return rememberPrice(Number(row.price));
+      .first<{ price: number; date?: string | null }>();
+    if (row && row.price > 0) {
+      if (isDateFreshForTarget(row.date, target, 14)) {
+        return rememberPrice(Number(row.price));
+      }
+      staleFallbackPrice = Number(row.price);
+    }
 
     const cacheRow = await db
       .prepare(
-        "SELECT price FROM price_cache WHERE isin = ? AND date < ? AND price > 0 ORDER BY date DESC LIMIT 1"
+        "SELECT price, date FROM price_cache WHERE isin = ? AND date < ? AND price > 0 ORDER BY date DESC LIMIT 1"
       )
       .bind(isin, nextDay)
-      .first<{ price: number }>();
-    if (cacheRow && cacheRow.price > 0) return rememberPrice(Number(cacheRow.price));
+      .first<{ price: number; date?: string | null }>();
+    if (cacheRow && cacheRow.price > 0) {
+      if (isDateFreshForTarget(cacheRow.date, target, 14)) {
+        return rememberPrice(Number(cacheRow.price));
+      }
+      if (staleFallbackPrice <= 0) {
+        staleFallbackPrice = Number(cacheRow.price);
+      }
+    }
   } catch {
     // ignore
   }
 
-  // Fetch historical series and pick closest date <= target (or earliest available)
+  // 2. Fetch historical unadjusted series and pick closest date <= target (or earliest available)
   const daysDiff = Math.max(
     30,
     Math.ceil((Date.now() - new Date(target).getTime()) / (86400 * 1000)) + 15
   );
-  const series = await getHistoricalSeries(db, isin, daysDiff);
+  const series = await getHistoricalSeries(db, isin, daysDiff, false);
   const sortedDates = Object.keys(series).sort();
   if (sortedDates.length === 0) {
+    if (staleFallbackPrice > 0) {
+      return rememberPrice(staleFallbackPrice);
+    }
     const md = await getMarketData(db, isin);
     return rememberPrice(md.price || 0);
   }

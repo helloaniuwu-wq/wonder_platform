@@ -708,7 +708,12 @@ export default function AdvisorClientsPanel({
                             }}>
                               <span>建仓时间</span>
                               <span style={{ fontFamily: 'var(--font-mono)' }}>
-                                {pf.created_at ? new Date(pf.created_at).toLocaleDateString('zh-CN') : '—'}
+                                {(() => {
+                                  const raw = pf.first_trade_date || (pf.created_at ? pf.created_at.slice(0, 10) : null);
+                                  if (!raw) return '—';
+                                  const d = String(raw).slice(0, 10);
+                                  return /^\d{4}-\d{2}-\d{2}$/.test(d) ? d.replace(/-/g, '/') : d;
+                                })()}
                               </span>
                             </div>
                           </div>

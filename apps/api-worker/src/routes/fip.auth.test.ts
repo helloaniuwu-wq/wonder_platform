@@ -148,12 +148,27 @@ function createMockDb(state: MockState): D1Database {
           }
           return { success: true, meta: { changes: 0, last_row_id: 0 } as any };
         }
+        if (sql.includes("UPDATE portfolios SET sort_order = ? WHERE id = ?")) {
+          const order = Number(params[0]);
+          const pid = Number(params[1]);
+          if (state.portfolios[pid]) {
+            state.portfolios[pid].sort_order = order;
+          }
+          return { success: true, meta: { changes: state.portfolios[pid] ? 1 : 0, last_row_id: 0 } as any };
+        }
         return { success: true, meta: { changes: 1, last_row_id: 1 } as any };
       },
     };
     return stmt;
   };
-  return { prepare } as unknown as D1Database;
+  const batch = async (stmts: Array<{ run: () => Promise<any> }>) => {
+    const out = [];
+    for (const s of stmts) {
+      out.push(await s.run());
+    }
+    return out;
+  };
+  return { prepare, batch } as unknown as D1Database;
 }
 
 function makeEnv(state: MockState, overrides: Partial<Env> = {}): Env {
@@ -883,5 +898,49 @@ describe("Strategy Lab Scenario Save & Update", () => {
       env
     );
     expect(((await listAfterDel.json()) as any).cases).toHaveLength(0);
+  });
+
+  it("PUT /api/portfolios/reorder is not shadowed by /portfolios/:id and updates sort_order for admin", async () => {
+    const state = makeState();
+    const env = makeEnv(state);
+    const adminToken = await createAccessToken({ sub: "admin-1" }, env);
+
+    const res = await app.fetch(
+      new Request("http://localhost/api/portfolios/reorder", {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${adminToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ ordered_ids: [11, 1, 10] }),
+      }),
+      env
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+    expect(body.success).toBe(true);
+    expect(body.updated_count).toBe(3);
+    expect(state.portfolios[11].sort_order).toBe(1);
+    expect(state.portfolios[1].sort_order).toBe(2);
+    expect(state.portfolios[10].sort_order).toBe(3);
+  });
+
+  it("PUT /api/portfolios/reorder skips read-only public portfolios without 403 for non-admin users", async () => {
+    const state = makeState();
+    const env = makeEnv(state);
+    const ownerToken = await createAccessToken({ sub: "owner-1" }, env);
+
+    const res = await app.fetch(
+      new Request("http://localhost/api/portfolios/reorder", {
+        method: "PUT",
+        headers: { Authorization: `Bearer ${ownerToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ ordered_ids: [11, 1, 10] }),
+      }),
+      env
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as any;
+    expect(body.success).toBe(true);
+    expect(body.updated_count).toBe(2);
+    expect(state.portfolios[11].sort_order).toBe(1);
+    expect(state.portfolios[1].sort_order).toBe(1); // public demo untouched
+    expect(state.portfolios[10].sort_order).toBe(3);
   });
 });

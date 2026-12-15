@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import uuid
 from datetime import date, timedelta
 from pathlib import Path
@@ -62,28 +63,65 @@ def _merge_nav_frames(existing: pd.DataFrame, incoming: pd.DataFrame) -> pd.Data
 
 def _stitch_aia_official_onto_proxy(df_slug: pd.DataFrame) -> pd.DataFrame:
     """
-    When an AIA fund has historical proxy_underlying series AND newer official_aia snapshots,
-    chain official_aia adj_nav seamlessly onto the last proxy adj_nav so returns remain smooth.
+    Chain the unadjusted official-AIA snapshot tail onto the last adjusted history level
+    so the total-return series stays continuous across the source switch.
+
+    The old implementation required BOTH `official_aia` and `proxy_underlying` labels. Real
+    Tier-B funds (e.g. Z07_F) can carry only `official_aia` labels even though their history
+    comes from a proxy/CSV with accumulated dividend adjustment; the guard silently skipped
+    stitching and produced a fake -32% one-day collapse at the switch. Identify the official
+    tail by label OR source, and anchor on the last valid pre-tail row of ANY series_type.
     """
     work = df_slug.sort_values("nav_date").reset_index(drop=True)
-    if "official_aia" not in set(work["series_type"]) or "proxy_underlying" not in set(work["series_type"]):
+    if work.empty or "adj_nav" not in work.columns or "nav" not in work.columns:
         return work
-    # Find latest date with proxy_underlying before official_aia tail
-    proxy_rows = work[work["series_type"] == "proxy_underlying"]
-    aia_rows = work[work["series_type"] == "official_aia"]
-    if proxy_rows.empty or aia_rows.empty:
+
+    nav = work["nav"].astype(float)
+    adj = work["adj_nav"].astype(float)
+    valid = (nav > 0) & (adj > 0) & nav.notna() & adj.notna()
+    if int(valid.sum()) < 2:
         return work
-    first_aia_dt = aia_rows["nav_date"].iloc[0]
-    anchor_candidates = proxy_rows[proxy_rows["nav_date"] <= first_aia_dt]
-    if anchor_candidates.empty:
+
+    types = work["series_type"].astype(str) if "series_type" in work.columns else pd.Series("", index=work.index)
+    sources = work["source"].astype(str) if "source" in work.columns else pd.Series("", index=work.index)
+    official = valid & (types.eq("official_aia") | sources.eq("aia_fundinfo2"))
+    if not bool(official.any()):
         return work
-    anchor_adj = float(anchor_candidates["adj_nav"].iloc[-1])
-    base_aia_nav = float(aia_rows["nav"].iloc[0])
-    if base_aia_nav <= 0 or anchor_adj <= 0:
+
+    first_official_pos = int(work.index[official][0])
+    if first_official_pos == 0:
+        # Everything is tagged official/aia: fall back to a data-driven ratio break where
+        # adj_nav/nav collapses to ~1.0 (unadjusted official) after an adjusted history.
+        ratio = adj / nav.where(nav > 0)
+        unadjusted = valid & (ratio.sub(1.0).abs() <= 0.005)
+        positions = [int(p) for p in work.index[unadjusted]]
+        if len(positions) < 2:
+            return work
+        # The tail is the final contiguous run of unadjusted rows; anchor is just before it.
+        tail_start = positions[-1]
+        for pos in reversed(positions[:-1]):
+            if pos != tail_start - 1:
+                break
+            tail_start = pos
+        if tail_start == 0:
+            return work
+        first_official_pos = tail_start
+        official = unadjusted & (work.index >= tail_start)
+
+    pre = work.iloc[:first_official_pos].loc[valid.iloc[:first_official_pos]]
+    if pre.empty:
+        return work
+    pre_types = types.iloc[:first_official_pos].loc[pre.index]
+    proxy_pre = pre.loc[pre_types.eq("proxy_underlying")]
+    anchor_pool = proxy_pre if not proxy_pre.empty else pre
+    anchor_adj = float(anchor_pool["adj_nav"].astype(float).iloc[-1])
+    base_aia_nav = float(nav.loc[official].iloc[0])
+    if anchor_adj <= 0 or base_aia_nav <= 0:
         return work
     scale = anchor_adj / base_aia_nav
-    mask = work["series_type"] == "official_aia"
-    work.loc[mask, "adj_nav"] = (work.loc[mask, "nav"].astype(float) * scale).round(6)
+    if not math.isfinite(scale) or scale <= 0:
+        return work
+    work.loc[official, "adj_nav"] = (work.loc[official, "nav"].astype(float) * scale).round(6)
     return work
 
 
@@ -398,6 +436,13 @@ def run_fetch(
     incoming_df = pd.concat(new_nav_rows, ignore_index=True) if new_nav_rows else pd.DataFrame(columns=NAV_COLS)
     merged_nav = _merge_nav_frames(existing_nav, incoming_df)
     if not merged_nav.empty:
+        # Normalize the official-AIA tail in the cache itself, not just downstream at
+        # compute/push time. Otherwise every later incremental fetch re-appends raw
+        # adj_nav=nav snapshots onto an unadjusted tail and reintroduces the same break.
+        merged_nav = pd.concat(
+            [_stitch_aia_official_onto_proxy(grp) for _, grp in merged_nav.groupby("slug", sort=False)],
+            ignore_index=True,
+        )[NAV_COLS]
         atomic_write_parquet(nav_path, merged_nav)
     if not existing_fx.empty:
         atomic_write_parquet(fx_path, existing_fx)

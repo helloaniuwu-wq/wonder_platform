@@ -28,20 +28,23 @@ export const fipRouter = new Hono<{ Bindings: Env; Variables: Variables }>();
 // ── Portfolios List & Management ───────────────────────────────────────────
 fipRouter.get("/portfolios", async (c) => {
   const user = await getOptionalUser(c);
-  let sql = "SELECT * FROM portfolios WHERE is_public = 1";
+  const selectCols = `*,
+    (SELECT MIN(t.date) FROM transactions t
+     WHERE t.portfolio_id = portfolios.id AND t.isin NOT LIKE 'CASH%') AS first_trade_date`;
+  let sql = `SELECT ${selectCols} FROM portfolios WHERE is_public = 1`;
   const params: unknown[] = [];
 
   if (user) {
     if (user.role === "admin") {
-      sql = "SELECT * FROM portfolios";
+      sql = `SELECT ${selectCols} FROM portfolios`;
     } else if (user.role === "advisor") {
-      sql = `SELECT * FROM portfolios 
+      sql = `SELECT ${selectCols} FROM portfolios 
              WHERE is_public = 1 
                 OR user_id = ? 
                 OR user_id IN (SELECT client_id FROM advisor_clients WHERE advisor_id = ? AND is_active = 1)`;
       params.push(user.id, user.id);
     } else {
-      sql = "SELECT * FROM portfolios WHERE is_public = 1 OR user_id = ?";
+      sql = `SELECT ${selectCols} FROM portfolios WHERE is_public = 1 OR user_id = ?`;
       params.push(user.id);
     }
   }
@@ -60,7 +63,8 @@ fipRouter.get("/portfolios", async (c) => {
       sort_order: p.sort_order || 0,
       user_id: p.user_id,
       created_at: p.created_at,
-      start_date: (p.created_at || "").slice(0, 10),
+      first_trade_date: p.first_trade_date || null,
+      start_date: (p.first_trade_date || p.created_at || "").slice(0, 10),
     }))
   );
 });
@@ -104,7 +108,7 @@ fipRouter.post("/portfolios/new", async (c) => {
     : body.target_allocations
     ? JSON.stringify(body.target_allocations)
     : "{}";
-  const now = new Date().toISOString();
+  const createdDate = body.date || new Date().toISOString().slice(0, 10);
 
   // 检查是否为客户创建
   let targetUserId = user.id;
@@ -133,7 +137,7 @@ fipRouter.post("/portfolios/new", async (c) => {
     `INSERT INTO portfolios (name, base_currency, dividend_strategy, target_allocations, user_id, is_public, sort_order, created_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
   )
-    .bind(name, baseCurrency, divStrategy, targetAllocations, targetUserId, body.is_public ? 1 : 0, sortOrder, now)
+    .bind(name, baseCurrency, divStrategy, targetAllocations, targetUserId, body.is_public ? 1 : 0, sortOrder, createdDate)
     .run();
 
   const id = res.meta.last_row_id;
@@ -297,6 +301,54 @@ fipRouter.post("/portfolios/new", async (c) => {
   });
 });
 
+// 必须注册在 /portfolios/:id 之前，否则 PUT /portfolios/reorder 会被 :id 截胡报错 400
+const handleReorderPortfolios = async (c: any) => {
+  const user = await requireUser(c);
+  const body = (await c.req.json().catch(() => ({}))) as { ids?: unknown[]; ordered_ids?: unknown[] };
+  const rawList = Array.isArray(body.ordered_ids)
+    ? body.ordered_ids
+    : Array.isArray(body.ids)
+    ? body.ids
+    : [];
+
+  const seen = new Set<number>();
+  const orderedPids: Array<{ pid: number; order: number }> = [];
+  for (let i = 0; i < rawList.length; i++) {
+    const pid = Number(rawList[i]);
+    if (!Number.isInteger(pid) || pid <= 0 || seen.has(pid)) continue;
+    seen.add(pid);
+    orderedPids.push({ pid, order: orderedPids.length + 1 });
+  }
+
+  const writable: Array<{ pid: number; order: number }> = [];
+  if (user.role === "admin") {
+    writable.push(...orderedPids);
+  } else {
+    for (const item of orderedPids) {
+      try {
+        await assertPortfolioWrite(c, user, item.pid);
+        writable.push(item);
+      } catch {
+        // 跳过无写权限的公开组合，避免顾问/普通用户混排时整批 403
+      }
+    }
+  }
+
+  const stmts = writable.map((item) =>
+    c.env.DB.prepare("UPDATE portfolios SET sort_order = ? WHERE id = ?").bind(item.order, item.pid)
+  );
+  if (stmts.length > 0) {
+    if (typeof (c.env.DB as any).batch === "function") {
+      await c.env.DB.batch(stmts);
+    } else {
+      for (const s of stmts) await s.run();
+    }
+  }
+  return c.json({ status: "success", success: true, updated_count: writable.length });
+};
+fipRouter.post("/portfolios/reorder", handleReorderPortfolios);
+fipRouter.put("/portfolios/reorder", handleReorderPortfolios);
+
 fipRouter.get("/portfolios/:id", async (c) => {
   const id = parsePositiveIntId(c.req.param("id"), "組合 ID");
   const row = await assertPortfolioRead(c, id);
@@ -390,27 +442,6 @@ fipRouter.delete("/portfolios/:id", async (c) => {
   return c.json({ success: true, id });
 });
 
-const handleReorderPortfolios = async (c: any) => {
-  const user = await requireUser(c);
-  const body = (await c.req.json()) as { ids?: number[]; ordered_ids?: number[] };
-  const list = Array.isArray(body.ordered_ids) ? body.ordered_ids : Array.isArray(body.ids) ? body.ids : [];
-  for (let i = 0; i < list.length; i++) {
-    const pid = Number(list[i]);
-    if (!Number.isFinite(pid)) continue;
-    await assertPortfolioWrite(c, user, pid);
-  }
-  for (let i = 0; i < list.length; i++) {
-    const pid = Number(list[i]);
-    if (!Number.isFinite(pid)) continue;
-    await c.env.DB.prepare("UPDATE portfolios SET sort_order = ? WHERE id = ?")
-      .bind(i + 1, pid)
-      .run();
-  }
-  return c.json({ status: "success", success: true });
-};
-fipRouter.post("/portfolios/reorder", handleReorderPortfolios);
-fipRouter.put("/portfolios/reorder", handleReorderPortfolios);
-
 // ── Portfolio Report & Stats ───────────────────────────────────────────────
 fipRouter.get("/report/:id", async (c) => {
   const id = parseInt(c.req.param("id"), 10);
@@ -426,7 +457,10 @@ fipRouter.get("/report/:id", async (c) => {
       .first<any>();
 
     const portfolio = await c.env.DB.prepare(
-      "SELECT name, base_currency, dividend_strategy, created_at FROM portfolios WHERE id = ?"
+      `SELECT name, base_currency, dividend_strategy, created_at,
+              (SELECT MIN(t.date) FROM transactions t
+               WHERE t.portfolio_id = portfolios.id AND t.isin NOT LIKE 'CASH%') AS first_trade_date
+       FROM portfolios WHERE id = ?`
     )
       .bind(id)
       .first<any>();
@@ -452,7 +486,7 @@ fipRouter.get("/report/:id", async (c) => {
           ? Number(cache.total_cost)
           : // 兼容尚未回填 total_cost 的旧缓存行
             Math.round((totalNav - totalPnl + totalDivs) * 100) / 100;
-      const startDate = (portfolio.created_at || "").slice(0, 10);
+      const startDate = (portfolio.first_trade_date || portfolio.created_at || "").slice(0, 10);
       const reportDate = (cache.last_updated || new Date().toISOString()).slice(0, 10);
       const walletBal = Number(cache.wallet_balance || 0);
 
@@ -485,7 +519,10 @@ fipRouter.get("/report/:id", async (c) => {
   await engine.init();
   const navData = await engine.calculateNav();
   const todayStr = new Date().toISOString().slice(0, 10);
-  const startDate = (engine.meta.created_at || todayStr).slice(0, 10);
+  const firstTradeDate = engine.transactions
+    .filter((t) => t.isin && !t.isin.startsWith("CASH_") && t.date)
+    .reduce<string | null>((min, t) => (!min || t.date < min ? t.date : min), null);
+  const startDate = (firstTradeDate || engine.meta.created_at || todayStr).slice(0, 10);
 
   return c.json({
     id,

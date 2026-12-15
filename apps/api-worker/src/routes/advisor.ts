@@ -180,10 +180,13 @@ advisorRouter.get("/clients/:client_id/portfolios", async (c) => {
   }
 
   const { results } = await c.env.DB.prepare(
-    `SELECT id, name, dividend_strategy, base_currency, target_allocations, is_public, sort_order, user_id, created_at
-     FROM portfolios
-     WHERE user_id = ?
-     ORDER BY sort_order ASC, created_at DESC`
+    `SELECT p.id, p.name, p.dividend_strategy, p.base_currency, p.target_allocations,
+            p.is_public, p.sort_order, p.user_id, p.created_at,
+            (SELECT MIN(t.date) FROM transactions t
+             WHERE t.portfolio_id = p.id AND t.isin NOT LIKE 'CASH%') AS first_trade_date
+     FROM portfolios p
+     WHERE p.user_id = ?
+     ORDER BY p.sort_order ASC, p.created_at DESC`
   )
     .bind(clientId)
     .all();
@@ -199,6 +202,7 @@ advisorRouter.get("/clients/:client_id/portfolios", async (c) => {
       sort_order: p.sort_order || 0,
       user_id: p.user_id,
       created_at: p.created_at,
+      first_trade_date: p.first_trade_date || null,
     }))
   );
 });
