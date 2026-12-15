@@ -79,6 +79,9 @@ export interface IncomeYieldPolicy {
 }
 
 export interface ClientAdvisoryProfile {
+  preliminary?: boolean;
+  max_equity_pct?: number;
+  max_drawdown_budget_pct?: number;
   client_name?: string;
   age?: number | null;
   horizon_years: number;
@@ -373,7 +376,8 @@ export function normalizeProfile(raw: Partial<ClientAdvisoryProfile>): ClientAdv
   ];
 
   const horizon = clamp(Math.round(Number(raw.horizon_years || 10)), 1, 40);
-  const capital = Math.max(1000, Number(raw.initial_capital || 500000));
+  const capital = Number(raw.initial_capital) > 0 && Number.isFinite(Number(raw.initial_capital)) ? Number(raw.initial_capital) : 0;
+  const limit = (v: unknown) => typeof v === "number" && Number.isFinite(v) ? clamp(v, 0, 100) : undefined;
   const goal: PrimaryGoal = validGoals.includes(raw.primary_goal as PrimaryGoal)
     ? (raw.primary_goal as PrimaryGoal)
     : "balanced";
@@ -410,6 +414,9 @@ export function normalizeProfile(raw: Partial<ClientAdvisoryProfile>): ClientAdv
     age: raw.age != null && Number.isFinite(Number(raw.age)) ? clamp(Number(raw.age), 18, 95) : null,
     horizon_years: horizon,
     initial_capital: capital,
+    preliminary: raw.preliminary !== false || capital === 0,
+    max_equity_pct: limit(raw.max_equity_pct),
+    max_drawdown_budget_pct: limit(raw.max_drawdown_budget_pct),
     currency: String(raw.currency || "USD").trim().toUpperCase().slice(0, 6) || "USD",
     primary_goal: goal,
     risk_score: Math.round(riskScore),
@@ -624,7 +631,7 @@ export function computeIncomeYieldPolicy(
 export function getRiskEnvelope(profile: ClientAdvisoryProfile): TargetEnvelope {
   const level = profile.risk_level || riskLevelFromScore(profile.risk_score ?? 55);
   const base = RISK_META[level];
-  const equityHardCap = getHorizonEquityHardCap(profile.horizon_years);
+  const equityHardCap = Math.min(profile.max_equity_pct ?? 100, getHorizonEquityHardCap(profile.horizon_years));
   let equity = base.equity;
   let bond = base.bond;
   let other = base.other;
@@ -686,7 +693,7 @@ export function getRiskEnvelope(profile: ClientAdvisoryProfile): TargetEnvelope 
     target_other_pct: other,
     equity_hard_cap_pct: equityHardCap,
     max_vol_pct: base.maxVol,
-    max_drawdown_pct: base.maxDd,
+    max_drawdown_pct: Math.min(base.maxDd, profile.max_drawdown_budget_pct ?? 100),
     income_focus: incomeFocus,
     withdrawal_rate_pct: withdrawalRatePct,
     suggested_rebalance_freq: freq,
@@ -2961,6 +2968,26 @@ function buildSingleBasket(
   }));
 
   const isHkBrokerEtfOnly = profile.product_scope === "hk_broker_etf";
+  // Rounding and minimum weights can raise equity above the requested ceiling.
+  // Use existing bonds only, preserving the aggregate satellite limit.
+  let satellite = normHoldings.reduce((sum,h) => sum + (h.core_role === "satellite" ? h.weight_pct : 0), 0);
+  const receivers = normHoldings.filter(h => h.sleeve === "bond" && !h.is_z_series &&
+    (h.roc_risk === "none" || h.roc_risk === "low"))
+    .sort((a,b) => Number(a.core_role === "satellite") - Number(b.core_role === "satellite"));
+  let overflow = normHoldings.reduce((sum,h) => sum + (h.sleeve === "equity" ? h.weight_pct : 0), 0)
+    - Math.floor(envelope.equity_hard_cap_pct);
+  for (const from of normHoldings.filter(h => h.sleeve === "equity")) {
+    for (const to of receivers) {
+      const delta = Number(to.core_role === "satellite") - Number(from.core_role === "satellite");
+      const room = delta > 0 ? maxSatelliteTotalPct - satellite : 100;
+      const shift = Math.min(overflow, from.weight_pct - minWeightPct, 35 - to.weight_pct, room);
+      if (shift <= 0) continue;
+      from.weight_pct -= shift;
+      to.weight_pct += shift;
+      overflow -= shift;
+      satellite += delta * shift;
+    }
+  }
   const publicHoldings: CustomBasketHolding[] = normHoldings.map(
     ({ max_dd_3y: _ignored, est_total_return_pct: _ignored2, ...rest }) => rest
   );
@@ -3000,7 +3027,7 @@ export function buildCustomFundBaskets(
     effectiveUniverse = universeRows.filter((r) => isHkBrokerLowFeeEtf(r));
   } else if (isHkBroker && requireEuDomicile) {
     const euMutualFunds = universeRows.filter((r) => isIrelandOrLuxembourgFund(r) && !isIrelandOrLuxembourgEtf(r));
-    effectiveUniverse = euMutualFunds.length >= 3 ? euMutualFunds : universeRows;
+    effectiveUniverse = euMutualFunds;
   } else if (!isHkBroker && requireEuDomicile) {
     effectiveUniverse = universeRows.filter((r) => isIrelandOrLuxembourgFund(r));
   }
@@ -3011,9 +3038,8 @@ export function buildCustomFundBaskets(
   if (scoped.length < 3) {
     scoped = effectiveUniverse.filter((r) => matchesProductScope(r, scope));
   }
-  if (scoped.length < 3) {
-    scoped = recommendedOnly.length > 0 ? recommendedOnly : effectiveUniverse;
-  }
+  if (scoped.length < 3) return { baskets: [], scopedCount: scoped.length,
+    backedCount: scoped.filter(r => ["A","B"].includes(r.data_tier)).length };
 
   const backedCount = scoped.filter((r) => r.data_tier === "A" || r.data_tier === "B").length;
 
@@ -3117,7 +3143,12 @@ export function buildCustomFundBaskets(
   );
 
   return {
-    baskets: [coreBasket, altBasket].filter((b) => b.holdings.length > 0),
+    baskets: [coreBasket, altBasket].filter(({holdings,metrics}) =>
+      holdings.length > 0 && metrics.equity_pct <= envelope.equity_hard_cap_pct &&
+      holdings.every(h => h.weight_pct > 0 && h.weight_pct <= (h.is_admin_core_pick && h.core_role === "core" ? 45 : 35)) &&
+      Math.abs(holdings.reduce((s,h) => s + h.weight_pct, 0) - 100) < 1e-6 &&
+      (metrics.est_max_dd_pct == null || Math.abs(metrics.est_max_dd_pct) <= envelope.max_drawdown_pct)
+    ),
     scopedCount: scoped.length,
     backedCount,
   };
@@ -3153,7 +3184,7 @@ export function buildTacticalCandidatePool(
     effectiveUniverse = universeRows.filter((r) => isHkBrokerLowFeeEtf(r));
   } else if (isHkBroker && requireEuDomicile) {
     const euMutualFunds = universeRows.filter((r) => isIrelandOrLuxembourgFund(r) && !isIrelandOrLuxembourgEtf(r));
-    effectiveUniverse = euMutualFunds.length >= 4 ? euMutualFunds : universeRows;
+    effectiveUniverse = euMutualFunds;
   } else if (!isHkBroker && requireEuDomicile) {
     effectiveUniverse = universeRows.filter((r) => isIrelandOrLuxembourgFund(r));
   }
@@ -3163,9 +3194,7 @@ export function buildTacticalCandidatePool(
   if (scoped.length < 4) {
     scoped = effectiveUniverse.filter((r) => matchesProductScope(r, scope));
   }
-  if (scoped.length < 4) {
-    scoped = recommendedOnly.length > 0 ? recommendedOnly : effectiveUniverse;
-  }
+
 
   const currentIds = new Set<string>();
   const currentClusters = new Set<string>();

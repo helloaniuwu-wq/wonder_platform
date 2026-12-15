@@ -2,7 +2,7 @@
  * 策略实验室：标的与权重、蒙特卡洛参数、储蓄险/ILP、方案保存与加载、报告生成。
  * 从 App.jsx 原样搬出，行为不变。
  */
-import { useState, useEffect, useCallback, useMemo } from 'react';
+import { useRef, useState, useEffect, useCallback, useMemo } from 'react';
 import { authHeaders } from '../utils/auth';
 import { fetchLabAnalyze } from '../utils/labFetch';
 import { buildRiskProfileReportContext, extractFisConstraints } from '../utils/riskConstraints';
@@ -46,7 +46,9 @@ export function useStrategyLab({
     target: 2000000,
     stress: false,
     inflation: 2.5,
-    cma_mode: 'forward_looking'
+    cma_mode: 'forward_looking',
+    rebalance_mode: 'annual',
+    regime_scenario: 'baseline',
   });
   const [labTab, setLabTab] = useState('optimization'); // optimization, backtest
   const [showLabDebug, setShowLabDebug] = useState(false);
@@ -150,12 +152,40 @@ export function useStrategyLab({
 
 
 
+  const revision = useRef(0);
+  const restoring = useRef(false);
+  const [stale, setStale] = useState(false);
+  const inputs = JSON.stringify([labIsins, labMode, labCustomWeights, labMaxWeight, labDaysBack,
+    labBaseCurrency, labMcSettings, insuranceEnabled, insurancePlan, insuranceAlphaLow, insuranceAlphaHigh]);
+  const lastInputs = useRef(inputs);
+  useEffect(() => {
+    if (restoring.current) {
+      restoring.current = false;
+    } else if (lastInputs.current !== inputs) {
+      revision.current++;
+      setStale(true);
+      setStressTestData(null);
+      setReportNarrative(null);
+      setReportModalOpen(false);
+      setBriefReportOpen(false);
+    }
+    lastInputs.current = inputs;
+  }, [inputs, labData]);
+  const isStale = !!labData && stale;
+  const displayedData = useMemo(() => isStale ? { ...labData, stale: true } : labData, [labData, isStale]);
+  const checkStale = () => {
+    if (isStale) alert('输入已更改，请重新测算后再使用结果。');
+    return isStale;
+  };
+
   // Real-time lab sum for validation
   const labSum = labMode === 'custom' 
     ? labIsins.reduce((acc, isin) => acc + (parseFloat(labCustomWeights[isin]) || 0), 0)
     : 100;
   const minAssets = labMode === 'auto' ? 2 : 1;
-  const isLabReady = labIsins.length >= minAssets && Math.abs(labSum - 100) < 0.1;
+  const isLabReady = labIsins.length >= minAssets && (labMode === 'auto'
+    ? labIsins.length * labMaxWeight >= 1 - 1e-9
+    : Math.abs(labSum - 100) < 1e-6 && labIsins.every(id => Number(labCustomWeights[id] ?? 0) >= 0));
 
   // ── 登录后自动加载 ILP 配置 ──────────────────────────────────────────────────
   useEffect(() => {
@@ -206,6 +236,9 @@ export function useStrategyLab({
 
   // 点击「生成投顾建议书」→ 若已有完整客户档案则按首选版式开启建议书；否则弹出一体化工作台（含问卷匹配与版式选择）
   const handleGenerateReport = () => {
+    if (clientInfo?.preliminary) return alert('初步演示可保存为草稿，请核实资料后再生成正式报告。');
+    if (labData && !labData.monte_carlo?.balance_drawdown) return alert('旧版模拟需重新计算后再生成报告。');
+    if (checkStale()) return;
     if (!labData?.monte_carlo) {
       alert('请先执行蒙特卡洛测算，再生成报告。');
       return;
@@ -248,6 +281,9 @@ export function useStrategyLab({
 
   // 后端 Word 文档生成（支持把网页已生成的 AI/人工编辑文案直接写入 .docx）
   const handleGenerateWordReport = async (customNarrative = null, modelPref = 'deepseek-pro', clientInfoOverride = null) => {
+    if (clientInfo?.preliminary) return alert('初步演示可保存为草稿，请核实资料后再生成正式报告。');
+    if (labData && !labData.monte_carlo?.balance_drawdown) return alert('旧版模拟需重新计算后再生成报告。');
+    if (checkStale()) return;
     if (!labData?.monte_carlo) {
       alert('请先执行蒙特卡洛测算，再生成报告。');
       return;
@@ -287,6 +323,8 @@ export function useStrategyLab({
             inflation_pct:      Number(labMcSettings.inflation),
             target:             Number(labMcSettings.target),
             stress:             labMcSettings.stress,
+            rebalance_mode:     labMcSettings.rebalance_mode || 'annual',
+            regime_scenario:    labMcSettings.regime_scenario || 'baseline',
           }
         })
       });
@@ -358,6 +396,7 @@ export function useStrategyLab({
   }, []);
 
   const openSaveScenarioDialog = (preferredMode = null) => {
+    if (checkStale()) return;
     if (!Array.isArray(labIsins) || labIsins.length === 0) {
       alert('请先添加至少一项资产后再保存方案。');
       return;
@@ -382,6 +421,7 @@ export function useStrategyLab({
   };
 
   const handleSaveScenario = async () => {
+    if (checkStale()) return;
     const trimmedName = scenarioName.trim();
     if (!Array.isArray(labIsins) || labIsins.length === 0 || !trimmedName) return;
     setScenarioSaving(true);
@@ -405,6 +445,8 @@ export function useStrategyLab({
         irr_p10: mc?.irr?.p10 ?? null,
         irr_p90: mc?.irr?.p90 ?? null,
         success_rate: mc?.success_rate ?? null,
+        payment_rate: mc?.payment_rate ?? null,
+        balance_drawdown: mc?.balance_drawdown ?? null,
         solvency_rate: mc?.solvency_rate ?? null,
         drawdown: mc?.drawdown ?? null,
         combined_drawdown: mc?.combined_drawdown ?? null,
@@ -466,6 +508,7 @@ export function useStrategyLab({
   };
 
   const handleSaveReportToScenario = async (narrativeOverride = null, options = { silent: false }) => {
+    if (checkStale()) return;
     const nextNarrative = narrativeOverride !== null ? narrativeOverride : reportNarrative;
     if (narrativeOverride !== null) {
       setReportNarrative(narrativeOverride);
@@ -551,6 +594,9 @@ export function useStrategyLab({
       const chartData = Array.isArray(rawChart) ? rawChart : [];
       const summary = data.summary || {};
 
+      revision.current++;
+      restoring.current = true;
+      setStale(false);
       // Restore assets, weights, settings
       setLabIsins(assets);
       setLabCustomWeights(uiWeights);
@@ -569,11 +615,10 @@ export function useStrategyLab({
       setReportNarrative(data.ai_narrative || null);
       setStressTestData(data.stress_test || null);
       // Restore chart data into labData structure
-      setLabData(prev => ({
-        ...(prev || {}),
+      setLabData({
         ...summary,
-        asset_stats: summary.asset_stats || prev?.asset_stats || {},
-        portfolio_diagnostics: summary.portfolio_diagnostics || prev?.portfolio_diagnostics || null,
+        asset_stats: summary.asset_stats || {},
+        portfolio_diagnostics: summary.portfolio_diagnostics || null,
         mc_target_label: 'custom_portfolio',
         custom_portfolio: {
           allocations: normAllocations,
@@ -591,12 +636,14 @@ export function useStrategyLab({
           },
           success_rate: summary.success_rate ?? null,
           solvency_rate: summary.solvency_rate ?? null,
-          drawdown: summary.drawdown ?? { p10: 0, p50: 0, p90: 0 },
-          combined_drawdown: summary.combined_drawdown ?? { p10: 0, p50: 0, p90: 0 },
+          payment_rate: summary.payment_rate ?? null,
+          balance_drawdown: summary.balance_drawdown ?? null,
+          drawdown: summary.drawdown ?? null,
+          combined_drawdown: summary.combined_drawdown ?? null,
           insurance_stats: summary.insurance_stats ?? null,
         },
         _restored_from: data.name,
-      }));
+      });
       // ── 恢复 ILP 投连险配置 ──────────────────────────────────────────────
       const ilpEn = data.ilp_enabled ?? rawSettings._ilp_enabled;
       const ilpCfg = data.ilp_config ?? rawSettings._ilp_config;
@@ -652,6 +699,9 @@ export function useStrategyLab({
   };
 
   const handleNewBlankStrategy = () => {
+    setClientInfo(null);
+    setActiveRiskConstraint?.(null);
+    setStressTestData(null);
     setLabIsins([]);
     setLabCustomWeights({});
     setLabData(null);
@@ -678,7 +728,7 @@ export function useStrategyLab({
     let submitCustomWeights = null;
     if (labMode === 'custom') {
       const sum = labIsins.reduce((acc, isin) => acc + (parseFloat(labCustomWeights[isin]) || 0), 0);
-      if (Math.abs(sum - 100) > 0.1) {
+      if (!isLabReady) {
         setLabError(`Custom weights must sum to exactly 100%. Currently: ${sum.toFixed(1)}%`);
         return;
       }
@@ -688,6 +738,8 @@ export function useStrategyLab({
       });
     }
 
+    const request = ++revision.current;
+    setStressTestData(null);
     setLabLoading(true);
     setLabError(null);
     try {
@@ -713,7 +765,9 @@ export function useStrategyLab({
         // 通胀按「百分数」透传（2.5 表示 2.5%），后端统一除以 100；
         // 之前这里也除了一次，等于按 0.025% 折现，真实购买力曲线失真。
         mc_inflation: Number(labMcSettings.inflation),
-        cma_mode: labMcSettings.cma_mode || 'shrunk',
+        cma_mode: labMcSettings.cma_mode || 'forward_looking',
+        rebalance_mode: labMcSettings.rebalance_mode || 'annual',
+        regime_scenario: labMcSettings.regime_scenario || 'baseline',
         base_currency: labBaseCurrency || 'USD',
         _ts: Date.now() // Bust cache
       };
@@ -737,6 +791,8 @@ export function useStrategyLab({
         'Content-Type': 'application/json',
         ...authHeaders(),
       });
+      if (request !== revision.current) return;
+      setStale(false);
       setLabData(result);
 
       // Fire historical stress-test replay asynchronously on target allocations
@@ -748,8 +804,8 @@ export function useStrategyLab({
           body: JSON.stringify({ allocations: targetPf.allocations, currency: labBaseCurrency || 'USD' }),
         })
           .then((r) => (r.ok ? r.json() : null))
-          .then((st) => setStressTestData(st))
-          .catch(() => setStressTestData(null));
+          .then((st) => { if (revision.current === request) setStressTestData(st); })
+          .catch(() => { if (revision.current === request) setStressTestData(null); });
       }
     } catch (err) {
       setLabError(err.message);
@@ -766,10 +822,10 @@ export function useStrategyLab({
     if (specificWeights) {
       setLabCustomWeights(specificWeights);
     } else {
-      const equalWeight = (100 / isins.length).toFixed(1);
+      const base = Math.floor(10000 / isins.length);
       const weights = {};
-      isins.forEach(isin => {
-        weights[isin] = equalWeight;
+      isins.forEach((isin, i) => {
+        weights[isin] = (base + (i < 10000 % isins.length ? 1 : 0)) / 100;
       });
       setLabCustomWeights(weights);
     }
@@ -780,7 +836,7 @@ export function useStrategyLab({
     setLabIsins,
     labInput,
     setLabInput,
-    labData,
+    labData: displayedData,
     setLabData,
     labLoading,
     setLabLoading,

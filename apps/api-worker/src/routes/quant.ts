@@ -722,6 +722,8 @@ quantRouter.post("/stress-test", async (c) => {
 quantRouter.post("/recommend", async (c) => {
   const user = await requireQuantAccess(c);
   const body = await c.req.json<any>().catch(() => ({}));
+  if (!Number.isFinite(Number(body?.initial_capital)) || Number(body?.initial_capital) <= 0)
+    throw new HttpError(400, "请填写实际金额或明确的演示金额");
   const result = await recommendForClient(c.env.DB, user, body || {});
   return c.json(result);
 });

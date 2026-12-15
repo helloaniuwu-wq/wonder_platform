@@ -386,6 +386,7 @@ const FundQuantView = ({
             <Search size={14} style={{ position: 'absolute', left: 10, top: 10, color: 'var(--text-muted)' }} />
             <input
               value={q}
+              onKeyDown={e => { if (e.key === 'Backspace') e.stopPropagation(); }}
               onChange={(e) => setQ(e.target.value)}
               placeholder={lang === 'en' ? 'Search code, ISIN, tags...' : '搜代码 / ISIN / 爱尔兰 / 标签...'}
               className="atelier-input"
@@ -907,7 +908,7 @@ const FundQuantView = ({
                           </span>
                         </div>
                         <div style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-muted)' }}>
-                          {f.fee_pct != null ? `${f.fee_pct.toFixed(2)}%` : '—'} · {f.currency}
+                          {f.fee_pct != null ? `${fmtNum(f.fee_pct)}%` : '—'} · {f.currency}
                         </div>
                       </td>
                       <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', color: (f.ret_1y || 0) >= 0 ? 'var(--success)' : 'var(--danger)' }}>
@@ -949,7 +950,7 @@ const FundQuantView = ({
                       </td>
                       <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>
                         <span style={{ padding: '2px 7px', borderRadius: '4px', background: gm.bg, color: gm.color, fontWeight: 700, fontSize: '0.76rem' }}>
-                          {gm.label} {f.quant_score != null ? f.quant_score.toFixed(0) : ''}
+                          {gm.label} {f.quant_score != null ? fmtNum(f.quant_score, 0) : ''}
                         </span>
                       </td>
                       <td style={{ textAlign: 'center', whiteSpace: 'nowrap' }}>

@@ -34,9 +34,10 @@ import FundQuantView from './components/FundQuantView';
 import AdvisoryView from './components/AdvisoryView';
 import MonitorOverviewView from './components/MonitorOverviewView';
 import ImmigrationShowcase from './components/ImmigrationShowcase';
+import AiaGuideColumnView from './components/AiaGuideColumnView';
 import { reloadReportAndHistory } from './utils/reportApi';
 import { useTheme } from './theme/themeCore';
-import { Menu, Briefcase, Activity, Database, Compass, FolderOpen, BookOpen, Sun, Moon, ShieldAlert, X } from 'lucide-react';
+import { Menu, Briefcase, Activity, Database, Compass, FolderOpen, BookOpen, Sun, Moon, ShieldAlert, X, FileText } from 'lucide-react';
 
 
 // ── 角色颜色映射（颜色固定，标签由 i18n 提供）──
@@ -80,7 +81,12 @@ function App() {
 
   const [portfolios, setPortfolios] = useState([]);
   const [activeId, setActiveId] = useState(null);
-  const [activeTab, setActiveTab] = useState('portfolios'); // 'portfolios' or 'lab'
+  const [activeTab, setActiveTab] = useState(() => {
+    const initialTab = urlParams.get('tab');
+    if (initialTab) return initialTab;
+    if (urlParams.get('fund')) return 'funds';
+    return 'portfolios';
+  }); // 'portfolios', 'lab', 'aia-guide', etc.
   const [activeAdvisoryClientInfo, setActiveAdvisoryClientInfo] = useState(null);
   const [data, setData] = useState(null);
   const [historyData, setHistoryData] = useState([]);
@@ -297,6 +303,13 @@ function App() {
     quantDetailSlugRef.current = quantDetailSlug;
   }, [quantDetailSlug]);
 
+  useEffect(() => {
+    const initialFund = urlParams.get('fund');
+    if (initialFund) {
+      setQuantDetailSlug(initialFund);
+    }
+  }, [urlParams, setQuantDetailSlug]);
+
   const handleOpenFundDetailFromOrigin = (slug, origin) => {
     if (!slug) return;
     const ret = { ...origin, scrollY: typeof window !== 'undefined' ? window.scrollY : 0 };
@@ -478,6 +491,7 @@ function App() {
 
   const handleAdvisorySendToLab = (items, title, profile) => {
     if (!items || items.length === 0) return;
+    if (!(Number(profile?.initial_capital) > 0)) return alert('请补充测算金额。');
     clearActiveScenario();
     setActiveAdvisoryClientInfo({
       clientName: profile?.client_name || title || '客户配置方案',
@@ -498,12 +512,16 @@ function App() {
         totalW += rounded;
       }
     });
+    setLabData(null);
+    setStressTestData(null);
+    setInsuranceEnabled(false);
+    setActiveRiskConstraint(profile?.risk_constraints || null);
     applyLabTemplate(ids, weightsObj);
     setReportNarrative(null);
     if (profile?.currency) setLabBaseCurrency(profile.currency);
     if (profile) {
       const d = profile.lab_directives;
-      const cap = Number(d?.capital || profile.initial_capital || 500000);
+      const cap = Number(d?.capital || profile.initial_capital);
       const yrs = Number(d?.years || profile.horizon_years || 10);
       const hasDraws =
         Number(d?.withdrawal ?? profile.annual_withdrawal ?? 0) > 0 ||
@@ -511,8 +529,12 @@ function App() {
         ['income', 'preservation', 'retirement'].includes(profile.primary_goal);
       const smartTarget = hasDraws ? cap : Math.round(cap * 1.5);
 
-      setLabMcSettings((prev) => ({
-        ...prev,
+      // Never carry an unrelated client's cash flows into a new illustration.
+      setLabMcSettings({
+        contribution: 0, contribution_start: 1, contribution_years: 10,
+        withdrawal_start: 1, withdrawal_end: yrs, withdrawal_inflation: false,
+        withdrawal_2: 0, withdrawal_start_2: 31, withdrawal_end_2: 60,
+        inflation: 2.5, stress: false, cma_mode: 'forward_looking',
         ...(d
           ? {
               cma_mode: d.cma_mode || 'forward_looking',
@@ -533,9 +555,10 @@ function App() {
               target: smartTarget,
               withdrawal: Number(profile.annual_withdrawal || 0),
             }),
-      }));
+      });
       setIlpEnabled(Boolean(profile.ilp_planned));
       setClientInfo({
+        preliminary: profile.preliminary !== false,
         name: profile.client_name || title || '',
         age: profile.age || null,
         goals: profile.primary_goal ? [profile.primary_goal] : [],
@@ -555,6 +578,7 @@ function App() {
   };
 
   const handleAdvisoryCreatePortfolio = (basket, profile) => {
+    if (profile?.preliminary !== false || !(Number(profile.initial_capital) > 0)) return alert('请先核实客户资料并重新测算。');
     const holdings = basket?.holdings || [];
     if (holdings.length === 0) return;
     setActiveAdvisoryClientInfo({
@@ -592,7 +616,7 @@ function App() {
         holdings.some((h) => String(h.ilas_platform || '').startsWith('AIA')));
     setNewPf({
       name: `${clientPrefix}${basket.key === 'core' ? '核心推荐组合' : '备选配置组合'}`,
-      budget: Number(profile?.initial_capital || 500000),
+      budget: Number(profile.initial_capital),
       date: new Date().toISOString().split('T')[0],
       dividend_strategy: isIncome ? 'CASH' : 'REINVEST',
       base_currency: profile?.currency || 'USD',
@@ -929,6 +953,8 @@ function App() {
   };
 
   const handleDeployLabStrategy = (allocations) => {
+    if (clientInfo?.preliminary) return alert('初步方案仅供演示，请返回客户档案确认资料并重新测算。');
+    if (labData?.stale) return alert('输入已更改，请重新测算后再使用结果。');
     // Convert allocations dict to array for the form
     const allocArray = Object.entries(allocations).map(([isin, weight]) => ({
       isin,
@@ -979,6 +1005,18 @@ function App() {
   // ── 移民展示模式：?mode=immigration 直接渲染，无需登录 ──────────────
   if (mode === 'immigration') {
     return <ImmigrationShowcase lang={urlLang} onBack={() => window.history.back()} />;
+  }
+
+  // ── AIA 投连险精选专栏独立分享模式：?mode=aia-guide 直接渲染，无需登录 ──
+  if (mode === 'aia-guide') {
+    return (
+      <AiaGuideColumnView
+        standalone
+        onBackToWorkspace={() => {
+          window.location.assign('/?tab=aia-guide');
+        }}
+      />
+    );
   }
 
   // ── 合规确认 Gate ──────────────────────────────────────────────────────────
@@ -1186,6 +1224,17 @@ function App() {
 
         {activeTab === 'help' ? (
           <HelpManualView />
+        ) : activeTab === 'aia-guide' ? (
+          <AiaGuideColumnView
+            onOpenFundDetail={(slug) =>
+              handleOpenFundDetailFromOrigin(slug, { tab: 'aia-guide', label: '投连险专栏' })
+            }
+            onLoadTemplateToLab={(isins, weights) => {
+              clearActiveScenario();
+              applyLabTemplate(isins, weights);
+              setActiveTab('lab');
+            }}
+          />
         ) : activeTab === 'admin' ? (
           <AdminPanel
             currentUser={currentUser}
@@ -1257,6 +1306,7 @@ function App() {
         ) : activeTab === 'lab' ? (
           <FeatureLock minRole="premium" currentUser={currentUser} featureName="策略实验室" onLoginClick={() => setAuthModalOpen(true)}>
             <StrategyLabView
+              preliminary={!!clientInfo?.preliminary}
               currentUser={currentUser}
               labIsins={labIsins} labInput={labInput} setLabInput={setLabInput}
               labData={labData} labLoading={labLoading} labError={labError}
@@ -1398,16 +1448,14 @@ function App() {
           <Compass size={18} aria-hidden="true" />
           <span>{t('sidebar.advisory')}</span>
         </button>
-        {currentUser && (
-          <button
-            type="button"
-            className={`mobile-nav-item ${activeTab === 'help' && !mobileDrawerOpen ? 'active' : ''}`}
-            onClick={() => { handleSwitchTab('help'); setMobileDrawerOpen(false); }}
-          >
-            <BookOpen size={18} aria-hidden="true" />
-            <span>{lang === 'zh' ? '手册' : 'Guide'}</span>
-          </button>
-        )}
+        <button
+          type="button"
+          className={`mobile-nav-item ${activeTab === 'aia-guide' && !mobileDrawerOpen ? 'active' : ''}`}
+          onClick={() => { handleSwitchTab('aia-guide'); setMobileDrawerOpen(false); }}
+        >
+          <FileText size={18} aria-hidden="true" />
+          <span>{lang === 'zh' ? '专栏' : 'Column'}</span>
+        </button>
       </nav>
 
       {/* ── Modals ── */}

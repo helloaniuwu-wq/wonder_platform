@@ -709,11 +709,13 @@ fipRouter.post("/lab/analyze", async (c) => {
   const isins: string[] = body.isins || [];
   if (isins.length === 0) throw new HttpError(400, "請選擇至少一項資產進行分析");
 
+  if (body.mc_capital != null && !(Number.isFinite(Number(body.mc_capital)) && Number(body.mc_capital) > 0))
+    throw new HttpError(400, "请填写有效的测算本金");
   const lab = new StrategyLab(c.env.DB);
   const result = await lab.runAnalysis(
     isins,
     Number(body.days_back || 1825),
-    Number(body.max_weight || 0.35),
+    Number(body.max_weight ?? (body.custom_weights ? 1 : 0.35)),
     body.custom_weights,
     {
       capital: Number(body.mc_capital || 1000000),
@@ -734,12 +736,14 @@ fipRouter.post("/lab/analyze", async (c) => {
       insurance_plan: body.insurance_plan,
       insurance_alpha_low: body.insurance_alpha_low,
       insurance_alpha_high: body.insurance_alpha_high,
-      cma_mode: body.cma_mode || body.mc_cma_mode || "shrunk",
+      cma_mode: body.cma_mode || body.mc_cma_mode || "forward_looking",
+      rebalance_mode: body.rebalance_mode || body.mc_rebalance_mode || "annual",
+      regime_scenario: body.regime_scenario || body.mc_regime_scenario || "baseline",
     },
     body.risk_free_rate != null && Number.isFinite(Number(body.risk_free_rate))
       ? Number(body.risk_free_rate)
       : undefined,
-    (body.cma_mode || body.mc_cma_mode || "shrunk") as any,
+    (body.cma_mode || body.mc_cma_mode || "forward_looking") as any,
     String(body.base_currency || "USD")
   );
 

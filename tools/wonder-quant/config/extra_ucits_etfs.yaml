@@ -587,3 +587,145 @@ extra_funds:
       - 高股息/红利
       - IBKR:LSEETF
     commentary: "每半年派息（对应美股 HYG），美元高收益企业债分派型 ETF，票息较高但波动较大，爱尔兰注册免美国遗产税。"
+
+  # ── 补充：通胀保值债 / 纳指100 / 新兴宽基 / 小盘价值 / 实物黄金 ────────────
+  - slug: EU_IDTP
+    code: IDTP
+    yahoo_ticker: IDTP.L
+    isin: IE00B1FZSC47
+    name: "iShares $ TIPS UCITS ETF (USD Acc)"
+    manager: "BlackRock (iShares)"
+    asset_class: 固定收益
+    ilas_platform: 非投连险-债券基金比较
+    currency: USD
+    fee_pct: 0.10
+    role: 卫星
+    twin_code: ITPS
+    is_distributing: false
+    benchmark_code: AGG
+    tags:
+      - 爱尔兰UCITS
+      - LSE美元
+      - 免美遗产税
+      - 累积型(Acc)
+      - 通胀保值美债(TIPS)
+      - 抗滞胀防线
+      - IBKR:LSEETF
+    commentary: "自动复投累积型，追踪美国通胀保值国债（TIPS，对应美股 TIP），免美国遗产税与美债 0% 预扣税，兼具实利锁息与二次通胀对冲功能。"
+
+  - slug: EU_XNAS
+    code: XNAS
+    yahoo_ticker: XNAS.L
+    isin: IE00BMFKG444
+    name: "Xtrackers NASDAQ 100 UCITS ETF 1C (Acc)"
+    manager: "DWS (Xtrackers)"
+    asset_class: 股票
+    ilas_platform: 非投连险-美股基金比较
+    currency: USD
+    fee_pct: 0.20
+    role: 卫星
+    twin_code: null
+    is_distributing: false
+    benchmark_code: QQQ
+    tags:
+      - 爱尔兰UCITS
+      - LSE美元
+      - 免美遗产税
+      - 累积型(Acc)
+      - 纳指100
+      - 科技成长
+      - IBKR:LSEETF
+    commentary: "自动复投累积型纳斯达克 100 UCITS ETF（对应美股 QQQ），费率仅 0.20%（低于 CNDX 0.33%），15% 美股股息预扣税且免美国遗产税。"
+
+  - slug: EU_VFEA
+    code: VFEA
+    yahoo_ticker: VFEA.L
+    isin: IE00BK5BR733
+    name: "Vanguard FTSE Emerging Markets UCITS ETF (USD Acc)"
+    manager: "Vanguard"
+    asset_class: 股票
+    ilas_platform: 非投连险-全球股票比较
+    currency: USD
+    fee_pct: 0.22
+    role: 卫星
+    twin_code: VFEM
+    is_distributing: false
+    benchmark_code: VT
+    tags:
+      - 爱尔兰UCITS
+      - LSE美元
+      - 免美遗产税
+      - 累积型(Acc)
+      - 新兴市场宽基
+      - IBKR:LSEETF
+    commentary: "自动复投累积型（对应美股 VWO），低费率一键分散新兴市场股市，免美国遗产税。"
+
+  - slug: EU_USSC
+    code: USSC
+    yahoo_ticker: USSC.L
+    isin: IE00BSPLC413
+    name: "SPDR MSCI USA Small Cap Value Weighted UCITS ETF (Acc)"
+    manager: "State Street (SPDR)"
+    asset_class: 股票
+    ilas_platform: 非投连险-美股基金比较
+    currency: USD
+    fee_pct: 0.30
+    role: 卫星
+    twin_code: null
+    is_distributing: false
+    benchmark_code: SPY
+    tags:
+      - 爱尔兰UCITS
+      - LSE美元
+      - 免美遗产税
+      - 累积型(Acc)
+      - 美国小盘价值
+      - 价值因子
+      - IBKR:LSEETF
+    commentary: "自动复投累积型美股小盘价值加权 ETF（对应金蝴蝶/全天候增强中的小盘价值因子），有效对冲成长股估值集中风险，免美国遗产税。"
+
+  - slug: EU_SGLD
+    code: SGLD
+    yahoo_ticker: SGLD.L
+    isin: IE00B579F325
+    name: "Invesco Physical Gold ETC"
+    manager: "Invesco"
+    asset_class: 另类/商品
+    ilas_platform: 非投连险-另类资产比较
+    currency: USD
+    fee_pct: 0.12
+    role: 卫星
+    twin_code: IGLN
+    is_distributing: false
+    benchmark_code: GLD
+    tags:
+      - 爱尔兰UCITS
+      - LSE美元
+      - 免美遗产税
+      - 实物黄金
+      - 抗滞胀对冲
+      - IBKR:LSEETF
+    commentary: "伦敦金库实物黄金托管（0.12% 极低费率），爱尔兰/欧洲架构免美国遗产税，作为滞胀与地缘危机的非生息硬资产对冲。"
+
+  - slug: EU_IGLN
+    code: IGLN
+    yahoo_ticker: IGLN.L
+    isin: IE00B4ND3602
+    name: "iShares Physical Gold ETC"
+    manager: "BlackRock (iShares)"
+    asset_class: 另类/商品
+    ilas_platform: 非投连险-另类资产比较
+    currency: USD
+    fee_pct: 0.12
+    role: 卫星
+    twin_code: SGLD
+    is_distributing: false
+    benchmark_code: GLD
+    tags:
+      - 爱尔兰UCITS
+      - LSE美元
+      - 免美遗产税
+      - 实物黄金
+      - 抗滞胀对冲
+      - IBKR:LSEETF
+    commentary: "贝莱德实物黄金 ETC（0.12% 费率），流动性充沛，免美国遗产税。"

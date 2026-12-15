@@ -15,6 +15,12 @@ import FundCatalogPickerModal from './modals/FundCatalogPickerModal';
 import RiskProfilePickerModal from './modals/RiskProfilePickerModal';
 import PortfolioXRayPanel from './PortfolioXRayPanel';
 import { CLASSIC_PORTFOLIOS, toLabTemplate } from '../data/classicPortfolios';
+import {
+  GUIDED_CHANNELS,
+  GUIDED_MISSIONS,
+  computeGuidedEquityCap,
+  resolveGuidedTemplate,
+} from '../data/guidedAllocationTemplates';
 import { evaluateLabAgainstConstraints, extractFisConstraints, WARNING_LABELS } from '../utils/riskConstraints';
 import ILPSummaryCard from './ILPSummaryCard';
 import ILPImpactPanel from './ILPImpactPanel';
@@ -142,6 +148,7 @@ const AllocationCard = ({ portfolio, name, color, onDeploy, onApplyToCustom, ass
 const QUICK_TEMPLATE_IDS = ['all-weather', 'sixty-forty', 'golden-butterfly'];
 
 const StrategyLabView = ({
+  preliminary = false,
   currentUser = null,
   labIsins = [], labInput, setLabInput,
   labData, labLoading, labError,
@@ -217,10 +224,26 @@ const StrategyLabView = ({
   const [showSavedListModal, setShowSavedListModal] = React.useState(false);
   const [showPortfolioPicker, setShowPortfolioPicker] = React.useState(false);
   const [showRiskPicker, setShowRiskPicker] = React.useState(false);
+  const [showGuidedWizard, setShowGuidedWizard] = React.useState(false);
+  const [wizardChannel, setWizardChannel] = React.useState('ucits');
+  const [wizardMission, setWizardMission] = React.useState('compound');
+  const [wizardYears, setWizardYears] = React.useState(12);
+  const [wizardMaxDd, setWizardMaxDd] = React.useState(25);
+  const [showHoldOverlay, setShowHoldOverlay] = React.useState(true);
+
+  const guidedCap = React.useMemo(
+    () =>
+      computeGuidedEquityCap({
+        horizonYears: wizardYears,
+        maxDrawdownTolerancePct: wizardMaxDd,
+        mission: wizardMission,
+      }),
+    [wizardYears, wizardMaxDd, wizardMission]
+  );
 
   const activePrimaryPortfolio = !labData
     ? null
-    : labData.custom_portfolio || labData.max_sharpe || labData.min_volatility || null;
+    : labData.custom_portfolio || labData.all_regime || labData.max_sharpe || labData.min_volatility || null;
 
   const constraintEval = React.useMemo(
     () =>
@@ -234,10 +257,11 @@ const StrategyLabView = ({
   );
 
   // 套用经典组合：转成实验室模板（美股版）并关闭弹窗；applyLabTemplate 会同时切到自定义权重模式
-  // 结果区展示哪些组合：自定义模式 = 自定义配置一列；自动优化模式 = 优化器给出的三个组合
+  // 结果区展示哪些组合：自定义模式 = 自定义配置一列；自动优化模式 = 优化器给出的四个方案（全周期稳健为推荐首列）
   const resultPortfolios = !labData ? [] : labData.custom_portfolio
     ? [{ key: 'custom_portfolio', name: t('lab.customAllocation'), color: 'var(--accent-color)' }]
     : [
+        { key: 'all_regime', name: t('lab.allRegime'), color: '#0F766E' },
         { key: 'max_sharpe', name: t('lab.maxSharpe'), color: 'var(--accent-color)' },
         { key: 'min_volatility', name: t('lab.minVolatility'), color: 'var(--info)' },
         { key: 'risk_parity', name: t('lab.riskParity'), color: 'var(--accent-secondary)' },
@@ -421,6 +445,9 @@ const StrategyLabView = ({
           </div>
         </header>
 
+        {preliminary && <p role="status">{lang === 'en'
+          ? 'Preliminary illustration. Confirm cash flows, horizon, platform and assumptions before use.'
+          : '初步演示 · 请核实现金流、期限、产品渠道和模拟假设。期末目标为演示参数，可调整。'}</p>}
         {/* ── Asset Sandbox Card ── */}
         <div className="glass-card" style={{ marginBottom: '20px' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px', marginBottom: '16px' }}>
@@ -428,15 +455,194 @@ const StrategyLabView = ({
               <Target size={18} style={{ color: 'var(--accent-color)' }} aria-hidden="true" />
               {t('lab.assetSandbox')}
             </h3>
-            <div role="group" aria-label={t('lab.modeLabel')} className="lab-segmented">
-              <button type="button" aria-pressed={labMode === 'auto'} onClick={() => setLabMode('auto')}>
-                {t('lab.modeAuto')}
+            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="action-btn-secondary"
+                onClick={() => setShowGuidedWizard((v) => !v)}
+                style={{
+                  borderColor: showGuidedWizard ? 'var(--accent-color)' : undefined,
+                  color: showGuidedWizard ? 'var(--accent-color)' : undefined,
+                  fontSize: '0.78rem',
+                  padding: '5px 10px',
+                }}
+              >
+                {showGuidedWizard
+                  ? (lang === 'en' ? 'Hide 3-Step Guide' : '收起 30 秒配仓向导 ▲')
+                  : (lang === 'en' ? '30s Guided Builder' : '🧭 30 秒三步智能配仓向导')}
               </button>
-              <button type="button" aria-pressed={labMode === 'custom'} onClick={() => setLabMode('custom')}>
-                {t('lab.modeCustom')}
-              </button>
+              {labMode === 'custom' && labIsins.length > 0 && (
+                <button type="button" className="action-btn-secondary" onClick={() => applyLabTemplate(labIsins)}>
+                  {lang === 'en' ? 'Set equal weights' : '全部等权分配'}
+                </button>
+              )}
+              <div role="group" aria-label={t('lab.modeLabel')} className="lab-segmented">
+                <button type="button" aria-pressed={labMode === 'auto'} onClick={() => setLabMode('auto')}>
+                  {t('lab.modeAuto')}
+                </button>
+                <button type="button" aria-pressed={labMode === 'custom'} onClick={() => setLabMode('custom')}>
+                  {t('lab.modeCustom')}
+                </button>
+              </div>
             </div>
           </div>
+
+          {showGuidedWizard && (
+            <div
+              style={{
+                background: 'var(--surface-subtle)',
+                border: '1px solid var(--border-strong)',
+                borderLeft: '3px solid var(--accent-color)',
+                borderRadius: 'var(--card-radius)',
+                padding: '14px 16px',
+                marginBottom: '16px',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', marginBottom: '12px' }}>
+                <strong style={{ fontSize: '0.92rem', color: 'var(--accent-color)' }}>
+                  {lang === 'en' ? '3-Step Guided Asset Allocation (Framework L1-L3)' : '🧭 三步极简配仓向导（基于基金配置框架 L1–L3）'}
+                </strong>
+                <span style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)' }}>
+                  {lang === 'en'
+                    ? `L1 Equity Cap: ≤ ${guidedCap.recommendedMaxEquityPct}% | Min Defense: ≥ ${guidedCap.recommendedMinDefensePct}%`
+                    : `L1 建议权益上限：≤ ${guidedCap.recommendedMaxEquityPct}% ｜ 防御底仓：≥ ${guidedCap.recommendedMinDefensePct}%`}
+                </span>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px', marginBottom: '12px' }}>
+                {/* Step 1: Channel */}
+                <div>
+                  <div style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                    1. 账户与税务通道
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '5px' }}>
+                    {GUIDED_CHANNELS.map((ch) => (
+                      <button
+                        key={ch.id}
+                        type="button"
+                        onClick={() => setWizardChannel(ch.id)}
+                        style={{
+                          textAlign: 'left',
+                          padding: '6px 10px',
+                          borderRadius: '5px',
+                          border: `1px solid ${wizardChannel === ch.id ? 'var(--accent-color)' : 'var(--border-subtle)'}`,
+                          background: wizardChannel === ch.id ? 'rgba(var(--accent-color-rgb), 0.1)' : 'var(--surface-card)',
+                          color: 'var(--text-primary)',
+                          fontSize: '0.76rem',
+                          cursor: 'pointer',
+                        }}
+                      >
+                        <div style={{ fontWeight: 700 }}>{ch.icon} {ch.label[lang] || ch.label.zh}</div>
+                        <div style={{ fontSize: '0.68rem', color: 'var(--text-muted)', marginTop: '2px' }}>{ch.desc[lang] || ch.desc.zh}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Step 2: Horizon & Max Drawdown */}
+                <div>
+                  <div style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                    2. 资金使命、期限与回撤耐受
+                  </div>
+                  <div style={{ display: 'flex', gap: '5px', flexWrap: 'wrap', marginBottom: '10px' }}>
+                    {GUIDED_MISSIONS.map((m) => (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => {
+                          setWizardMission(m.id);
+                          setWizardYears(m.defaultYears);
+                          setWizardMaxDd(m.defaultMaxDdPct);
+                        }}
+                        className="action-btn-secondary"
+                        style={{
+                          fontSize: '0.72rem',
+                          padding: '4px 8px',
+                          borderColor: wizardMission === m.id ? 'var(--accent-color)' : undefined,
+                          color: wizardMission === m.id ? 'var(--accent-color)' : undefined,
+                          fontWeight: wizardMission === m.id ? 700 : 500,
+                        }}
+                      >
+                        {m.label[lang] || m.label.zh}
+                      </button>
+                    ))}
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                    <label style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                      可用年限 (年)
+                      <input
+                        type="number"
+                        min={1}
+                        max={40}
+                        value={wizardYears}
+                        onChange={(e) => setWizardYears(Math.max(1, Number(e.target.value) || 1))}
+                        style={{ ...inputBoxStyle, width: '100%', marginTop: '4px' }}
+                      />
+                    </label>
+                    <label style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                      最大心理回撤 (%)
+                      <input
+                        type="number"
+                        min={5}
+                        max={55}
+                        value={wizardMaxDd}
+                        onChange={(e) => setWizardMaxDd(Math.max(5, Math.min(55, Number(e.target.value) || 20)))}
+                        style={{ ...inputBoxStyle, width: '100%', marginTop: '4px' }}
+                      />
+                    </label>
+                  </div>
+                </div>
+
+                {/* Step 3: Preview & Apply */}
+                {(() => {
+                  const previewTpl = resolveGuidedTemplate(wizardChannel, wizardMission, quantFunds);
+                  const chMeta = GUIDED_CHANNELS.find((c) => c.id === wizardChannel);
+                  return (
+                    <div style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', background: 'var(--surface-card)', border: '1px solid var(--border-subtle)', borderRadius: '6px', padding: '10px 12px' }}>
+                      <div>
+                        <div style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '4px' }}>
+                          3. 匹配推荐骨架
+                        </div>
+                        <div style={{ fontSize: '0.86rem', fontWeight: 700, color: 'var(--accent-color)', marginBottom: '4px' }}>
+                          {previewTpl.title[lang] || previewTpl.title.zh}
+                        </div>
+                        <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', lineHeight: 1.45, marginBottom: '8px' }}>
+                          {previewTpl.summary[lang] || previewTpl.summary.zh}
+                        </div>
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px', marginBottom: '10px' }}>
+                          {previewTpl.isins.map((code) => (
+                            <span key={code} style={{ fontSize: '0.68rem', fontFamily: 'var(--font-mono)', padding: '2px 6px', borderRadius: '4px', background: 'var(--surface-subtle)', border: '1px solid var(--border-subtle)' }}>
+                              {code} {previewTpl.weights[code]}%
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        className="create-btn"
+                        style={{ width: '100%', justifyContent: 'center', fontSize: '0.78rem', padding: '7px 12px' }}
+                        onClick={() => {
+                          if (setLabBaseCurrency && chMeta?.defaultCurrency) setLabBaseCurrency(chMeta.defaultCurrency);
+                          if (setIlpEnabled && chMeta) setIlpEnabled(Boolean(chMeta.ilpDefault));
+                          setLabMcSettings({
+                            ...labMcSettings,
+                            years: wizardYears,
+                            cma_mode: 'forward_looking',
+                            rebalance_mode: 'annual',
+                            regime_scenario: 'baseline',
+                          });
+                          applyLabTemplate(previewTpl.isins, previewTpl.weights);
+                          setShowGuidedWizard(false);
+                        }}
+                      >
+                        <Zap size={14} aria-hidden="true" /> {lang === 'en' ? 'Load Skeleton into Sandbox' : '一键载入沙盒并匹配参数'}
+                      </button>
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
+          )}
 
           {copiedPortfolioBanner && (
             <div
@@ -526,15 +732,40 @@ const StrategyLabView = ({
                         )}
                       </div>
                       {stats && (
-                        <span style={{
-                          fontSize: '0.7rem',
-                          color: 'var(--text-muted)',
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}>
-                          {stats.name}
-                        </span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap', marginTop: '2px' }}>
+                          <span style={{
+                            fontSize: '0.7rem',
+                            color: 'var(--text-muted)',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                            maxWidth: '175px',
+                          }}>
+                            {stats.name}
+                          </span>
+                          {stats.sample_confidence && (() => {
+                            const conf = stats.sample_confidence;
+                            const badgeColor = conf === 'high' ? 'var(--success)' : conf === 'medium' ? '#B45309' : 'var(--danger)';
+                            const badgeDot = conf === 'high' ? '🟢' : conf === 'medium' ? '🟡' : '🔴';
+                            const histPct = stats.effective_history_weight != null ? Math.round(stats.effective_history_weight * 100) : null;
+                            return (
+                              <span
+                                title={`样本置信度：${stats.sample_confidence_label || conf}${histPct != null ? ` · 历史权重 ${histPct}% / 跨周期先验 ${100 - histPct}%` : ''}`}
+                                style={{
+                                  fontSize: '0.62rem',
+                                  padding: '1px 5px',
+                                  borderRadius: '3px',
+                                  border: `1px solid ${badgeColor}`,
+                                  color: badgeColor,
+                                  whiteSpace: 'nowrap',
+                                  fontWeight: 600,
+                                }}
+                              >
+                                {badgeDot} {stats.sample_confidence_label || conf}
+                              </span>
+                            );
+                          })()}
+                        </div>
                       )}
                     </div>
                     <button
@@ -591,14 +822,17 @@ const StrategyLabView = ({
                         fontFamily: 'var(--font-mono)',
                       }}>
                         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.76rem' }}>
-                          <span style={{ color: 'var(--text-secondary)', fontFamily: 'inherit' }}>{t('lab.maxSharpe')}</span>
-                          <span style={{ fontWeight: 700, color: 'var(--accent-color)' }}>
-                            {(((labData.max_sharpe.allocations[isin] || 0) * 100)).toFixed(1)}%
+                          <span style={{ color: '#0F766E', fontFamily: 'inherit', fontWeight: 700 }}>
+                            {labData.all_regime ? (lang === 'en' ? 'All-Regime ★' : '全周期推荐 ★') : t('lab.maxSharpe')}
+                          </span>
+                          <span style={{ fontWeight: 700, color: '#0F766E' }}>
+                            {(((labData.all_regime?.allocations?.[isin] ?? labData.max_sharpe.allocations[isin] ?? 0) * 100)).toFixed(1)}%
                           </span>
                         </div>
                         <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '0.68rem', color: 'var(--text-muted)' }}>
+                          <span>{lang === 'en' ? 'Sharpe' : '夏普'} {(((labData.max_sharpe?.allocations?.[isin] || 0) * 100)).toFixed(1)}%</span>
                           <span>{lang === 'en' ? 'MinVol' : '低波'} {(((labData.min_volatility?.allocations?.[isin] || 0) * 100)).toFixed(1)}%</span>
-                          <span>{lang === 'en' ? 'RiskPar' : '平价'} {(((labData.risk_parity?.allocations?.[isin] || 0) * 100)).toFixed(1)}%</span>
+                          <span>{lang === 'en' ? 'RP' : '平价'} {(((labData.risk_parity?.allocations?.[isin] || 0) * 100)).toFixed(1)}%</span>
                         </div>
                       </div>
                     ) : (
@@ -627,7 +861,7 @@ const StrategyLabView = ({
                     <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
                       <input
                         type="number"
-                        min="0" max="100" step="10"
+                        min="0" max="100" step="0.01"
                         placeholder="0"
                         value={labCustomWeights[isin] !== undefined ? labCustomWeights[isin] : ''}
                         onChange={e => setLabCustomWeights({ ...labCustomWeights, [isin]: e.target.value })}
@@ -797,6 +1031,9 @@ const StrategyLabView = ({
                 </select>
               </div>
             )}
+            {labMode === 'auto' && labIsins.length >= 2 && !isLabReady && (
+              <span role="alert" style={{color:'var(--danger)'}}>{lang === 'en' ? 'Add more funds or raise the weight limit.' : '单只上限合计不足 100%，请增加基金或调整上限。'}</span>
+            )}
             {labMode === 'custom' && labSum > 0 && (
               <div style={{
                 fontSize: '0.78rem',
@@ -804,11 +1041,11 @@ const StrategyLabView = ({
                 fontWeight: 600,
                 padding: '4px 10px',
                 borderRadius: '4px',
-                background: Math.abs(labSum - 100) < 0.5 ? 'var(--success-bg)' : 'var(--warning-bg)',
-                color: Math.abs(labSum - 100) < 0.5 ? 'var(--success)' : 'var(--warning)',
-                border: `1px solid ${Math.abs(labSum - 100) < 0.5 ? 'var(--success)' : 'var(--warning)'}`,
+                background: isLabReady ? 'var(--success-bg)' : 'var(--warning-bg)',
+                color: isLabReady ? 'var(--success)' : 'var(--warning)',
+                border: `1px solid ${isLabReady ? 'var(--success)' : 'var(--warning)'}`,
               }}>
-                {t('lab.totalWeight')}: {labSum}%{Math.abs(labSum - 100) < 0.5 ? ' ✓' : ` (${t('lab.mustBe100')})`}
+                {t('lab.totalWeight')}: {Number(labSum.toFixed(2))}%{isLabReady ? ' ✓' : ` (${t('lab.mustBe100')})`}
               </div>
             )}
           </div>
@@ -835,7 +1072,7 @@ const StrategyLabView = ({
               style={{ borderColor: 'var(--accent-color)', color: 'var(--accent-color)' }}
               disabled={labLoading}
             >
-              <Database size={15} aria-hidden="true" /> {lang === 'en' ? `Pick from ${quantFunds.length || 330} Funds` : `从 ${quantFunds.length || 330} 只基金库选基`}
+              <Database size={15} aria-hidden="true" /> {lang === 'en' ? `Pick from ${quantFunds.length} Funds` : `从 ${quantFunds.length} 只基金库选基`}
             </button>
             <button
               type="button"
@@ -851,6 +1088,23 @@ const StrategyLabView = ({
             </button>
           </form>
 
+          {(labMcSettings.cma_mode || 'forward_looking') === 'raw' && (
+            <div style={{
+              color: '#92400E',
+              background: '#FEF3C7',
+              border: '1px solid #F59E0B',
+              borderLeft: '3px solid #D97706',
+              padding: '10px 14px',
+              borderRadius: 'var(--card-radius)',
+              marginTop: '12px',
+              fontSize: '0.8rem',
+            }}>
+              <strong>⚠️ 后视镜偏差警示（纯过去历史线性外推）：</strong>
+              您当前关闭了跨周期先验校准与幸存者偏差折扣。若过去 5 年恰逢单边加息或美股科技强周期，模型会严重低估中长期国债降息保护并高估次新成长 ETF 的未来均值收益。建议切回「跨周期宏观估值与久期校准」。
+            </div>
+          )}
+
+          {labData?.stale && <strong role="alert" style={{color:'var(--warning)'}}>参数已改变，下方为上次结果。请重新测算。</strong>}
           {labError && (
             <div style={{
               color: 'var(--danger)',
@@ -1202,6 +1456,32 @@ const StrategyLabView = ({
               </table>
             </div>
 
+            {/* Optimizer Cross-Cycle & Rate Regime Diagnostics */}
+            {labData.optimizer_diagnostics && (
+              <div style={{
+                marginTop: '14px',
+                padding: '12px 14px',
+                borderRadius: '6px',
+                background: 'rgba(15, 118, 110, 0.06)',
+                border: '1px solid rgba(15, 118, 110, 0.25)',
+                borderLeft: '3px solid #0F766E',
+                fontSize: '0.78rem',
+                color: 'var(--text-secondary)',
+                lineHeight: 1.55,
+              }}>
+                <div style={{ fontWeight: 700, color: '#0F766E', marginBottom: '4px' }}>
+                  🧭 优化器周期诊断与权重解释：{labData.optimizer_diagnostics.rate_regime_note}
+                </div>
+                {Array.isArray(labData.optimizer_diagnostics.weight_rationale) && labData.optimizer_diagnostics.weight_rationale.length > 0 && (
+                  <ul style={{ margin: '4px 0 0 18px', padding: 0 }}>
+                    {labData.optimizer_diagnostics.weight_rationale.map((line, i) => (
+                      <li key={i}>{line}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )}
+
             {/* Portfolio Quantitative Diagnostics Strip */}
             {labData.portfolio_diagnostics && (
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: '10px', marginTop: '14px' }}>
@@ -1416,6 +1696,7 @@ const StrategyLabView = ({
               const combinedChartData = labData.benchmark_history ? labData.benchmark_history.map((b, i) => ({
                 date: b.date,
                 benchmark: b.value,
+                all_regime: labData.all_regime?.backtest?.[i]?.value || null,
                 max_sharpe: labData.max_sharpe?.backtest?.[i]?.value || null,
                 min_volatility: labData.min_volatility?.backtest?.[i]?.value || null,
                 risk_parity: labData.risk_parity?.backtest?.[i]?.value || null,
@@ -1440,6 +1721,9 @@ const StrategyLabView = ({
                 <Line key="bench" type="monotone" dataKey="benchmark" stroke="var(--text-muted)" strokeWidth={1.25} strokeDasharray="3 3" dot={false} name="Benchmark (SPY)" />
               ];
 
+              if (labData.all_regime?.backtest) {
+                lines.push(<Line key="ar" type="monotone" dataKey="all_regime" stroke="#0F766E" strokeWidth={2.25} dot={false} name={lang === 'en' ? 'All-Regime Robust' : '全周期稳健'} />);
+              }
               if (labData.max_sharpe?.backtest) {
                 lines.push(<Line key="ms" type="monotone" dataKey="max_sharpe" stroke="#1E4D3B" strokeWidth={2} dot={false} name="Max Sharpe" />);
               }
@@ -1597,10 +1881,10 @@ const StrategyLabView = ({
                 </div>
                 <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', margin: 0 }}>
                   {labData.custom_portfolio
-                    ? `Simulated via Geometric Brownian Motion (10,000 paths) on your Custom Allocation.`
-                    : `Simulated via Geometric Brownian Motion (10,000 paths) on the Maximum Sharpe portfolio.`}
+                    ? `多资产 Cholesky 蒙特卡洛（2,000 条路径 · 含均值回归与样本年限收缩）· 应用于：自定义配置`
+                    : `多资产 Cholesky 蒙特卡洛（2,000 条路径 · 含均值回归与样本年限收缩）· 应用于：最大夏普组合`}
                   {labData.monte_carlo.stressed_volatility && (
-                    <span style={{ color: 'var(--danger)', fontWeight: 600, marginLeft: '6px' }}>(Stress Mode Active)</span>
+                    <span style={{ color: 'var(--danger)', fontWeight: 600, marginLeft: '6px' }}>(压力波动率放大模式已启用)</span>
                   )}
                 </p>
               </div>
@@ -2056,11 +2340,12 @@ const StrategyLabView = ({
                 </label>
 
                 <div style={{ marginLeft: 'auto', display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
-                  {labData?.monte_carlo?.success_rate !== undefined && labData.monte_carlo.success_rate !== null && (() => {
+                  {labData?.stale && <strong role="status">上次结果 · 待重算</strong>}
+                  {!labData?.stale && labData?.monte_carlo?.success_rate !== undefined && labData.monte_carlo.success_rate !== null && (() => {
                     const hasDraws =
                       (parseFloat(labMcSettings.withdrawal) || 0) > 0 ||
                       (parseFloat(labMcSettings.withdrawal_2) || 0) > 0;
-                    const solvency = labData.monte_carlo.solvency_rate;
+                    const solvency = labData.monte_carlo.payment_rate;
                     const useSolvencyPrimary = hasDraws && solvency !== undefined && solvency !== null;
                     const primaryProb = useSolvencyPrimary ? solvency : labData.monte_carlo.success_rate;
                     const statusColor =
@@ -2090,15 +2375,15 @@ const StrategyLabView = ({
                       }}>
                         <div style={{ fontSize: '0.6rem', fontWeight: 700, color: 'var(--text-secondary)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
                           {useSolvencyPrimary
-                            ? (primaryProb >= 0.85 ? 'Cashflow Solvency' : 'Cashflow Watch')
-                            : (primaryProb > 0.8 ? 'High Success' : primaryProb > 0.5 ? 'Moderate Risk' : 'Critical Barrier')}
+                            ? (lang === 'en' ? 'All withdrawals met' : '全程足额支付率')
+                            : (lang === 'en' ? 'Goal met' : '目标达标率')}
                         </div>
                         <div style={{ fontSize: '1.15rem', fontWeight: 700, fontFamily: 'var(--font-mono)', color: statusColor }}>
                           {(primaryProb * 100).toFixed(1)}%
                         </div>
                         <div style={{ fontSize: '0.6rem', color: 'var(--text-muted)' }}>
                           {useSolvencyPrimary
-                            ? `全程不断流 · 达标 ${(labData.monte_carlo.success_rate * 100).toFixed(0)}%`
+                            ? `含期末目标达标 ${(labData.monte_carlo.success_rate * 100).toFixed(0)}%`
                             : 'Target Reach Prob'}
                         </div>
                       </div>
@@ -2146,13 +2431,23 @@ const StrategyLabView = ({
               </div>
             </div>
 
-            {/* Monte Carlo Main Chart */}
+            {/* Monte Carlo Main Chart + 30s Feel Ledger + 4-Regime & Rebalance Controls */}
             {(() => {
               if (!labData.monte_carlo.chart || labData.monte_carlo.chart.length === 0) return null;
-              const lastObj = labData.monte_carlo.chart[labData.monte_carlo.chart.length - 1];
+              const mcChartRaw = labData.monte_carlo.chart;
+              const lastObj = mcChartRaw[mcChartRaw.length - 1];
+              const holdSeries = labData.monte_carlo.rebalance_comparison?.buy_and_hold_p50_series || [];
+              const mcChartMerged = mcChartRaw.map((row, idx) => ({
+                ...row,
+                hold_p50: holdSeries[idx] !== undefined ? holdSeries[idx] : undefined,
+              }));
+              const ccySym = getCurrencySymbol(labBaseCurrency || labData.base_currency || 'USD');
+              const intraDd = labData.monte_carlo.intraday_drawdown || labData.monte_carlo.drawdown;
+              const rebCmp = labData.monte_carlo.rebalance_comparison;
+              const regCmp = labData.monte_carlo.regime_comparison || [];
               const hasInflation = labMcSettings.inflation > 0;
-              const insuranceIsActive = insuranceEnabled && insurancePlan && (labData.monte_carlo.chart?.length > 1 ? labData.monte_carlo.chart[1].ins_cv_p50 !== undefined : false);
-              const probeRow = labData.monte_carlo.chart.length > 1 ? labData.monte_carlo.chart[1] : lastObj;
+              const insuranceIsActive = insuranceEnabled && insurancePlan && (mcChartRaw.length > 1 ? mcChartRaw[1].ins_cv_p50 !== undefined : false);
+              const probeRow = mcChartRaw.length > 1 ? mcChartRaw[1] : lastObj;
 
               const mcLines = [];
 
@@ -2171,6 +2466,12 @@ const StrategyLabView = ({
                   <Line key="p90" type="monotone" dataKey="p90" stroke="#1E4D3B" strokeWidth={2} strokeDasharray="5 5" dot={false} name="乐观 (Optimistic 90th)" />,
                   <Line key="p50" type="monotone" dataKey="p50" stroke="#28547A" strokeWidth={2.75} dot={false} name={labData.custom_portfolio ? "自定义中性 (Neutral 50th)" : "推荐中性 (Neutral 50th)"} />,
                   <Line key="p10" type="monotone" dataKey="p10" stroke="#8C3B32" strokeWidth={2} strokeDasharray="5 5" dot={false} name="悲观 (Pessimistic 10th)" />
+                );
+              }
+
+              if (!insuranceIsActive && showHoldOverlay && holdSeries.length === mcChartRaw.length && (labMcSettings.rebalance_mode || 'annual') !== 'none') {
+                mcLines.push(
+                  <Line key="hold_p50" type="monotone" dataKey="hold_p50" stroke="#64748B" strokeWidth={1.75} strokeDasharray="4 4" dot={false} name="买入死拿对比 (Buy & Hold P50)" />
                 );
               }
 
@@ -2252,11 +2553,139 @@ const StrategyLabView = ({
                 return null;
               };
 
+              const startCap = Number(labMcSettings.capital || 0);
+              const intraAmount = intraDd?.p50_amount != null
+                ? intraDd.p50_amount
+                : Math.round(startCap * Math.abs(intraDd?.p50 || 0));
+
               return (
                 <div style={{ width: '100%', marginTop: '12px' }}>
+                  {/* 🧾 30 秒人话体感账本 */}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px', marginBottom: '14px' }}>
+                    <div style={{ background: 'var(--surface-subtle)', border: '1px solid var(--border-subtle)', borderTop: '3px solid var(--accent-color)', borderRadius: 'var(--card-radius)', padding: '12px 14px' }}>
+                      <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', fontWeight: 600 }}>🧾 50% 中位预期终值 ({labMcSettings.years}年后)</div>
+                      <div style={{ fontSize: '1.25rem', fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--accent-color)', marginTop: '4px' }}>
+                        {ccySym}{Math.round(lastObj.p50).toLocaleString()}
+                      </div>
+                      <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '3px' }}>
+                        {lastObj.real_p50 != null
+                          ? `折合今日购买力 ${ccySym}${Math.round(lastObj.real_p50).toLocaleString()} · 年化 IRR ${((labData.monte_carlo.irr?.p50 || 0) * 100).toFixed(1)}%`
+                          : `中位年化 IRR ${((labData.monte_carlo.irr?.p50 || 0) * 100).toFixed(1)}%`}
+                      </div>
+                    </div>
+
+                    <div style={{ background: 'var(--surface-subtle)', border: '1px solid var(--border-subtle)', borderTop: '3px solid var(--info)', borderRadius: 'var(--card-radius)', padding: '12px 14px' }}>
+                      <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', fontWeight: 600 }}>🛡️ 恶劣市况安全底线 (90% 概率不低于)</div>
+                      <div style={{ fontSize: '1.25rem', fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--info)', marginTop: '4px' }}>
+                        {ccySym}{Math.round(lastObj.p10).toLocaleString()}
+                      </div>
+                      <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '3px' }}>
+                        悲观 10th 年化 IRR {((labData.monte_carlo.irr?.p10 || 0) * 100).toFixed(1)}% · 不断流概率 {((labData.monte_carlo.solvency_rate ?? 1) * 100).toFixed(0)}%
+                      </div>
+                    </div>
+
+                    <div style={{ background: 'var(--danger-bg)', border: '1px solid var(--border-subtle)', borderTop: '3px solid var(--danger)', borderRadius: 'var(--card-radius)', padding: '12px 14px' }}>
+                      <div style={{ fontSize: '0.72rem', color: 'var(--danger)', fontWeight: 700 }}>🌊 持有期盘中最大深蹲心理预算</div>
+                      <div style={{ fontSize: '1.25rem', fontWeight: 700, fontFamily: 'var(--font-mono)', color: 'var(--danger)', marginTop: '4px' }}>
+                        {((intraDd?.p50 || 0) * 100).toFixed(1)}% ({ccySym}{intraAmount.toLocaleString()})
+                      </div>
+                      <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '3px' }}>
+                        极端 10% 情形盘中最大浮撤 {((intraDd?.p10 || 0) * 100).toFixed(1)}%，事先认可方能拿得住
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 四大宏观剧本与再平衡纪律控制器 */}
+                  <div style={{
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: '10px',
+                    background: 'var(--surface-subtle)',
+                    border: '1px solid var(--border-subtle)',
+                    borderRadius: 'var(--card-radius)',
+                    padding: '10px 14px',
+                    marginBottom: '12px',
+                  }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)' }}>宏观情景开关:</span>
+                      {[
+                        { id: 'baseline', label: '🌤️ 跨周期常态' },
+                        { id: 'rate_cut', label: '📉 降息避险期' },
+                        { id: 'stagflation', label: '🔥 滞胀二次加息' },
+                        { id: 'early_bear', label: '🌊 前3年熊市冲击' },
+                      ].map((reg) => {
+                        const active = (labMcSettings.regime_scenario || 'baseline') === reg.id;
+                        return (
+                          <button
+                            key={reg.id}
+                            type="button"
+                            onClick={() => setLabMcSettings({ ...labMcSettings, regime_scenario: reg.id })}
+                            className="action-btn-secondary"
+                            style={{
+                              fontSize: '0.72rem',
+                              padding: '4px 9px',
+                              borderColor: active ? 'var(--accent-color)' : undefined,
+                              background: active ? 'rgba(var(--accent-color-rgb), 0.12)' : undefined,
+                              color: active ? 'var(--accent-color)' : undefined,
+                              fontWeight: active ? 700 : 500,
+                            }}
+                          >
+                            {reg.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                      <span style={{ fontSize: '0.74rem', fontWeight: 700, color: 'var(--text-secondary)' }}>再平衡纪律:</span>
+                      {[
+                        { id: 'annual', label: '🔄 年度再平衡' },
+                        { id: 'corridor', label: '🎯 ±5% 走廊逆向' },
+                        { id: 'none', label: '🔒 买入死拿' },
+                      ].map((rm) => {
+                        const active = (labMcSettings.rebalance_mode || 'annual') === rm.id;
+                        return (
+                          <button
+                            key={rm.id}
+                            type="button"
+                            onClick={() => setLabMcSettings({ ...labMcSettings, rebalance_mode: rm.id })}
+                            className="action-btn-secondary"
+                            style={{
+                              fontSize: '0.72rem',
+                              padding: '4px 9px',
+                              borderColor: active ? '#0F766E' : undefined,
+                              background: active ? 'rgba(15, 118, 110, 0.12)' : undefined,
+                              color: active ? '#0F766E' : undefined,
+                              fontWeight: active ? 700 : 500,
+                            }}
+                          >
+                            {rm.label}
+                          </button>
+                        );
+                      })}
+                      {!insuranceIsActive && (
+                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', fontSize: '0.72rem', color: 'var(--text-secondary)', cursor: 'pointer', marginLeft: '4px' }}>
+                          <input type="checkbox" checked={showHoldOverlay} onChange={(e) => setShowHoldOverlay(e.target.checked)} />
+                          叠加死拿对比线
+                        </label>
+                      )}
+                    </div>
+                  </div>
+
+                  {rebCmp && (
+                    <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)', marginBottom: '10px', padding: '7px 12px', borderRadius: '6px', background: 'rgba(15, 118, 110, 0.06)', border: '1px solid rgba(15, 118, 110, 0.2)' }}>
+                      <strong style={{ color: '#0F766E' }}>📐 再平衡复利增益检验：</strong>
+                      相比被动「买入死拿」（{ccySym}{Math.round(rebCmp.buy_and_hold_p50).toLocaleString()}），采用纪律年度再平衡中位终值达 {ccySym}{Math.round(rebCmp.annual_rebalance_p50).toLocaleString()}（
+                      {rebCmp.annual_vs_hold_gain >= 0 ? '+' : ''}
+                      {ccySym}{Math.round(rebCmp.annual_vs_hold_gain).toLocaleString()}，年化波动收割约 {rebCmp.annual_vs_hold_irr_bps >= 0 ? '+' : ''}{rebCmp.annual_vs_hold_irr_bps} bps）。
+                    </div>
+                  )}
+
                   <div style={{ height: '430px', background: 'var(--surface-subtle)', border: '1px solid var(--border-subtle)', padding: '18px', borderRadius: 'var(--card-radius)', marginBottom: '15px' }}>
                     <ResponsiveContainer width="100%" height="100%">
-                      <ComposedChart data={labData.monte_carlo.chart}>
+                      <ComposedChart data={mcChartMerged}>
                         <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
                         <XAxis dataKey="year" stroke="var(--border-subtle)" tick={{ fill: 'var(--chart-axis)', fontSize: 11, fontFamily: 'var(--font-mono)' }} />
                         <YAxis stroke="var(--border-subtle)" tick={{ fill: 'var(--chart-axis)', fontSize: 11, fontFamily: 'var(--font-mono)' }} tickFormatter={(val) => '$' + (val/1000).toFixed(0) + 'k'} domain={insuranceIsActive ? [0, 'auto'] : ['auto', 'auto']} />
@@ -2269,6 +2698,49 @@ const StrategyLabView = ({
                       </ComposedChart>
                     </ResponsiveContainer>
                   </div>
+
+                  {/* 四大宏观剧本一页全景压测速览表 */}
+                  {regCmp.length > 0 && (
+                    <div style={{ marginBottom: '15px' }}>
+                      <div style={{ fontSize: '0.8rem', fontWeight: 700, color: 'var(--text-secondary)', marginBottom: '6px' }}>
+                        🌪️ 四大前瞻宏观周期剧本压测对照（即刻全览，切换上方剧本可查看详情分位锥）
+                      </div>
+                      <div className="table-container">
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>宏观周期剧本</th>
+                              <th style={{ textAlign: 'right' }}>中位终值 (P50)</th>
+                              <th style={{ textAlign: 'right' }}>今日购买力</th>
+                              <th style={{ textAlign: 'right' }}>安全底线 (P10)</th>
+                              <th style={{ textAlign: 'right' }}>中位 IRR</th>
+                              <th style={{ textAlign: 'right' }}>盘中峰值回撤</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {regCmp.map((row) => (
+                              <tr
+                                key={row.id}
+                                style={row.id === labData.monte_carlo.active_regime ? { background: 'rgba(var(--accent-color-rgb), 0.06)', fontWeight: 700 } : undefined}
+                              >
+                                <td>
+                                  {row.label_zh}
+                                  {row.id === labData.monte_carlo.active_regime && (
+                                    <span style={{ fontSize: '0.66rem', marginLeft: '6px', color: 'var(--accent-color)' }}>当前主图</span>
+                                  )}
+                                </td>
+                                <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>{ccySym}{Math.round(row.terminal_p50).toLocaleString()}</td>
+                                <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>{ccySym}{Math.round(row.terminal_real_p50).toLocaleString()}</td>
+                                <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', color: 'var(--info)' }}>{ccySym}{Math.round(row.terminal_p10).toLocaleString()}</td>
+                                <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)' }}>{(row.irr_p50 * 100).toFixed(1)}%</td>
+                                <td style={{ textAlign: 'right', fontFamily: 'var(--font-mono)', color: 'var(--danger)' }}>{(row.intraday_dd_p50 * 100).toFixed(1)}%</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
 
                   {hasInflation && lastObj.real_p50 && (
                     <div style={{ textAlign: 'center', marginBottom: '15px', padding: '10px 14px', background: 'var(--warning-bg)', border: '1px solid var(--border-strong)', borderRadius: 'var(--card-radius)' }}>
@@ -2300,6 +2772,10 @@ const StrategyLabView = ({
             })()}
 
             {/* Max Drawdown Comparison */}
+            {labData.monte_carlo.balance_drawdown && <p style={{fontSize:13}}>
+              {lang === 'en' ? 'Median balance drawdown including cash flows' : '含投入及提款的账户最大降幅中位数'} {Math.abs(labData.monte_carlo.balance_drawdown.p50 * 100).toFixed(1)}%
+              {lang === 'en' ? ' · Annual withdrawals precede contributions.' : ' · 每年先提款再投入，后到资金不能补足当期缺口。'}
+            </p>}
             {labData.monte_carlo.drawdown && (
               <>
                 <div
@@ -2321,15 +2797,37 @@ const StrategyLabView = ({
                     color: 'var(--text-secondary)',
                     lineHeight: 1.65,
                   }}>
-                    <strong style={{ color: 'var(--danger)' }}>最大回撤 (Max Drawdown)</strong><br />
-                    衡量在整个投资周期内，账户从<strong style={{ color: 'var(--text-primary)' }}>“历史最高峰”跌至“谷底”的最大幅度</strong>，代表您在极端行情下需要承受的“账面浮亏心理极限”。将高波动组合与稳健保险资产合并计算后，可有效缓冲整体回撤。
+                    <strong style={{ color: 'var(--danger)' }}>最大回撤 (Max Drawdown)：年度净值 vs 盘中峰值口径</strong><br />
+                    「市场净值 · 年度」为每年末点对点采样最大回撤，剔除投入和提款；「盘中峰值体感 · 布朗桥校准」则按组合实时波动率推算年内盘中可能出现的最深高点回撤，更贴近实盘持仓体验。账户余额降幅则包含计划提款。
+                  </div>
+                )}
+
+                {labData.monte_carlo.intraday_drawdown && (
+                  <div className="drawdown-bar-row" style={{ background: 'rgba(140, 59, 50, 0.08)', border: '1px solid var(--border-subtle)', borderLeft: '3px solid #991B1B', marginBottom: '8px' }}>
+                    <div style={{ color: '#991B1B', fontWeight: 700, fontSize: '0.84rem' }}>
+                      盘中峰值回撤预算<br/>
+                      <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 400 }}>布朗桥校准 · 实盘体感</span>
+                    </div>
+                    {[
+                      { label: '极端 10% (P10)', key: 'p10', tip: 'Severe intra-year peak-to-trough' },
+                      { label: '中位常态 (P50)', key: 'p50', tip: 'Typical worst drawdown in period' },
+                      { label: '温和 10% (P90)', key: 'p90', tip: 'Mildest path drawdown' },
+                    ].map(s => (
+                      <div key={`intra-${s.key}`} style={{ textAlign: 'center' }}>
+                        <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', marginBottom: '2px' }}>{s.label}</div>
+                        <div style={{ fontSize: '1.15rem', fontWeight: 700, fontFamily: 'var(--font-mono)', color: s.key === 'p90' ? 'var(--warning)' : '#991B1B' }}>
+                          {((labData.monte_carlo.intraday_drawdown[s.key] || 0) * 100).toFixed(1)}%
+                        </div>
+                        <div style={{ fontSize: '0.65rem', color: 'var(--text-muted)' }}>{s.tip}</div>
+                      </div>
+                    ))}
                   </div>
                 )}
 
                 <div className="drawdown-bar-row" style={{ background: 'var(--danger-bg)', border: '1px solid var(--border-subtle)', borderLeft: '3px solid var(--danger)' }}>
                   <div style={{ color: 'var(--danger)', fontWeight: 700, fontSize: '0.84rem' }}>
                     Max Drawdown<br/>
-                    <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 400 }}>(波动组合 Volatile)</span>
+                    <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 400 }}>{labData.monte_carlo.balance_drawdown ? '市场净值 · 年度' : '旧版账户口径 · 请重算'}</span>
                   </div>
                   {[
                     { label: '悲观 (10th)', key: 'p10', tip: 'Worst 10% of paths' },
@@ -2340,8 +2838,8 @@ const StrategyLabView = ({
                       <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', marginBottom: '2px' }}>{s.label}</div>
                       {labData.monte_carlo.drawdown[s.key] <= -0.999 ? (
                         <>
-                          <div style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--danger)' }}>完全耗尽</div>
-                          <div style={{ fontSize: '0.65rem', color: 'var(--danger)' }}>Portfolio Depleted</div>
+                          <div style={{ fontSize: '1.1rem', fontWeight: 700, color: 'var(--danger)' }}>接近全部跌幅</div>
+                          <div style={{ fontSize: '0.65rem', color: 'var(--danger)' }}>Near-total decline</div>
                         </>
                       ) : (
                         <>
@@ -2359,7 +2857,7 @@ const StrategyLabView = ({
                   <div className="drawdown-bar-row" style={{ background: 'var(--warning-bg)', border: '1px solid var(--border-subtle)', borderLeft: '3px solid var(--accent-secondary)' }}>
                     <div style={{ color: 'var(--accent-secondary)', fontWeight: 700, fontSize: '0.84rem' }}>
                       Max Drawdown<br/>
-                      <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 400 }}>(合并组合 Combined)</span>
+                      <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)', fontWeight: 400 }}>(合并账户余额 · 含现金流)</span>
                     </div>
                     {[
                       { label: '悲观 (10th)', key: 'p10', tip: 'Worst 10% of paths' },

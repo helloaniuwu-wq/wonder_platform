@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { Briefcase, Activity, Copy, Database, Compass, Plus, Trash2, Users, UserCheck, GripVertical, Link, BookOpen, X, ShieldCheck } from 'lucide-react';
+import { Briefcase, Activity, Copy, Database, Compass, Plus, Trash2, Users, UserCheck, GripVertical, Link, BookOpen, X, ShieldCheck, FileText } from 'lucide-react';
 import ILPSettingsModal from './ILPSettingsModal';
 import { useLang } from '../i18n/langCore';
 
@@ -146,6 +146,13 @@ const Sidebar = ({
             className={`sidebar-mode-btn ${activeTab === 'monitor' ? 'active' : ''}`}
           >
             <ShieldCheck size={14} aria-hidden="true" /> {t('sidebar.monitor') !== 'sidebar.monitor' ? t('sidebar.monitor') : '組合監控'}
+          </button>
+          <button
+            type="button"
+            onClick={() => { setActiveTab('aia-guide'); closeDrawer(); }}
+            className={`sidebar-mode-btn ${activeTab === 'aia-guide' ? 'active' : ''}`}
+          >
+            <FileText size={14} aria-hidden="true" /> {t('sidebar.aiaGuide') !== 'sidebar.aiaGuide' ? t('sidebar.aiaGuide') : '投连险专栏'}
           </button>
         </div>
 

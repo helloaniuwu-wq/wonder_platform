@@ -888,6 +888,7 @@ export function filterAndSortFunds(items = [], filters = {}) {
   const requiredTags = Array.isArray(tags) ? tags.filter(Boolean) : [];
 
   const filtered = items.filter((r) => {
+    if (filters.maxFee && (r.fee_pct == null || r.fee_pct === '' || !Number.isFinite(Number(r.fee_pct)) || Number(r.fee_pct) > Number(filters.maxFee))) return false;
     const plat = r.ilas_platform || '';
     if (platformGroup === 'aia' && !plat.startsWith('AIA')) return false;
     if (platformGroup === 'non_ilas' && plat.startsWith('AIA')) return false;
@@ -968,7 +969,7 @@ export function filterAndSortFunds(items = [], filters = {}) {
         ...(Array.isArray(r.twin_codes) ? r.twin_codes : []),
         ...(Array.isArray(r.twin_funds) ? r.twin_funds.map((tw) => `${tw.code} ${tw.aia_code || ''}`) : []),
       ].join(' ');
-      const hay = `${r.slug} ${r.code} ${r.aia_code || ''} ${r.isin || ''} ${r.yahoo_ticker || ''} ${r.name} ${r.manager || ''} ${effTags.join(' ')} ${rawTagsStr} ${adminReasonsStr} ${adminNoteStr} ${twinStr}`.toLowerCase();
+      const hay = `${r.slug} ${r.code} ${r.aia_code || ''} ${r.isin || ''} ${r.yahoo_ticker || ''} ${r.name} ${r.name_en || ''} ${r.cn_code || ''} ${r.manager || ''} ${effTags.join(' ')} ${rawTagsStr} ${adminReasonsStr} ${adminNoteStr} ${twinStr}`.toLowerCase();
       if (!hay.includes(query)) return false;
     }
     return true;

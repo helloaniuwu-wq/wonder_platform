@@ -46,6 +46,8 @@ interface NormalizedHolding {
   name: string;
   assetClass: string;
   sleeveLabel: string;
+  assetRoleLabel: string;
+  sampleConfidenceLabel: string;
   weightPct: number;
   amount: number;
   divYieldPct: number;
@@ -120,8 +122,9 @@ interface NormalizedReportContext {
   sharpeRatio: number;
   divYieldPct: number;
   maxDrawdownPct: number;
-  solvencyRatePct: number;
-  successRatePct: number;
+  solvencyRatePct: number | null;
+  paymentRatePct: number | null;
+  successRatePct: number | null;
   p10: number;
   p50: number;
   p90: number;
@@ -132,6 +135,26 @@ interface NormalizedReportContext {
   ddP10Pct: number;
   ddP50Pct: number;
   ddP90Pct: number;
+  intradayDdP10Pct: number;
+  intradayDdP50Pct: number;
+  intradayDdAmount: number;
+  macroClockSummary: string;
+  rateRegimeNote: string;
+  rebalanceComparison: {
+    buyAndHoldP50: number;
+    annualRebalanceP50: number;
+    gain: number;
+    irrBps: number;
+  } | null;
+  regimeComparison: Array<{
+    id: string;
+    labelZh: string;
+    terminalP50: number;
+    terminalRealP50: number;
+    terminalP10: number;
+    irrP50Pct: number;
+    intradayDdP50Pct: number;
+  }>;
   annualDivFirstYear: number;
   holdings: NormalizedHolding[];
   milestones: Array<{ year: number; age: number | null; p10: number; p50: number; p90: number; note: string }>;
@@ -173,6 +196,15 @@ function fmtMoney(val: number, sym = "$"): string {
   return `${sym}${n.toLocaleString("en-US")}`;
 }
 
+const ASSET_ROLE_LABELS: Record<string, string> = {
+  core: "核心增长宽基",
+  value_income: "价值与红利压舱",
+  growth_satellite: "高弹性成长卫星",
+  stabilizer: "久期与抗通胀防线",
+  cash_buffer: "超短债流动性弹药",
+  real_asset: "实物与抗滞胀对冲",
+};
+
 function inferSleeveLabel(isin: string, assetClass: string, stats: any): string {
   const ac = `${assetClass} ${stats?.name || ""} ${isin}`.toLowerCase();
   if (
@@ -182,7 +214,7 @@ function inferSleeveLabel(isin: string, assetClass: string, stats: any): string 
     ac.includes("bond") ||
     ac.includes("债") ||
     ac.includes("固收") ||
-    ["BIL", "SGOV", "SHV", "CSH2", "BND", "AGG", "TLT", "IEF", "SHY", "HYG", "LQD"].includes(
+    /(BIL|SGOV|SHV|CSH2|BND|AGG|TLT|IEF|SHY|HYG|LQD|IB01|IDTP|VDTA|VDTY|DTLA|CBU0)/.test(
       isin.toUpperCase()
     )
   ) {
@@ -199,6 +231,10 @@ function inferSleeveLabel(isin: string, assetClass: string, stats: any): string 
     return "生息防御压舱石";
   }
   return "长期复利增长舱";
+}
+
+function reportPercent(value: number | null) {
+  return value == null ? "待重新测算" : value + "%";
 }
 
 export function normalizeReportContext(raw: any): NormalizedReportContext {
@@ -247,8 +283,8 @@ export function normalizeReportContext(raw: any): NormalizedReportContext {
   const hasWithdrawal = withdrawal > 0 || withdrawal2 > 0;
 
   const targetKey =
-    lab.mc_target_label || (lab.custom_portfolio ? "custom_portfolio" : "max_sharpe");
-  const targetPort = lab[targetKey] || lab.max_sharpe || {};
+    lab.mc_target_label || (lab.custom_portfolio ? "custom_portfolio" : lab.all_regime ? "all_regime" : "max_sharpe");
+  const targetPort = lab[targetKey] || lab.custom_portfolio || lab.all_regime || lab.max_sharpe || {};
 
   const expectedReturnPct = isNested
     ? Math.round((targetPort.expected_return || 0) * 10000) / 100
@@ -276,8 +312,11 @@ export function normalizeReportContext(raw: any): NormalizedReportContext {
   const discountFactor = Math.pow(1 + inflationPct / 100, years);
   const realP50 = discountFactor > 0 ? Math.round(p50 / discountFactor) : p50;
 
-  const solvencyRatePct = Math.round(((mc.solvency_rate ?? mc.success_rate ?? 1) * 100) * 10) / 10;
-  const successRatePct = Math.round(((mc.success_rate ?? 1) * 100) * 10) / 10;
+  const pct = (v: unknown) => typeof v === "number" && Number.isFinite(v) ? Math.round(v * 1000) / 10 : null;
+  const solvencyRatePct = pct(mc.solvency_rate);
+  const paymentRatePct = pct(mc.payment_rate);
+  const successRatePct = pct(mc.success_rate);
+
 
   const irrP10Pct = Math.round((mc.irr?.p10 || 0) * 1000) / 10;
   const irrP50Pct = Math.round((mc.irr?.p50 || 0) * 1000) / 10;
@@ -286,6 +325,45 @@ export function normalizeReportContext(raw: any): NormalizedReportContext {
   const ddP10Pct = Math.round(Math.abs(mc.drawdown?.p10 || 0) * 1000) / 10;
   const ddP50Pct = Math.round(Math.abs(mc.drawdown?.p50 || 0) * 1000) / 10;
   const ddP90Pct = Math.round(Math.abs(mc.drawdown?.p90 || 0) * 1000) / 10;
+
+  const intraObj = mc.intraday_drawdown || mc.drawdown || {};
+  const intradayDdP10Pct = Math.round(Math.abs(intraObj.p10 || 0) * 1000) / 10;
+  const intradayDdP50Pct = Math.round(Math.abs(intraObj.p50 || 0) * 1000) / 10;
+  const intradayDdAmount =
+    intraObj.p50_amount != null ? Number(intraObj.p50_amount) : Math.round(capital * (intradayDdP50Pct / 100));
+
+  const macro = lab.macro_snapshot || {};
+  const us10y = macro.us10y_yield != null ? Number(macro.us10y_yield) : null;
+  const us3m = macro.us3m_yield != null ? Number(macro.us3m_yield) : null;
+  const spyPctile = macro.spy_pe_pctile != null ? Number(macro.spy_pe_pctile) : null;
+  const spreadBps = us10y != null && us3m != null ? Math.round((us10y - us3m) * 100) : null;
+  const macroClockSummary =
+    us10y != null && us3m != null
+      ? `依据实时宏观快照（${macro.as_of_date || "最新交易日"}），10 年期美债收益率位于 ${us10y.toFixed(2)}%、3 个月短端利率位于 ${us3m.toFixed(2)}%（期限利差 ${spreadBps! >= 0 ? "+" : ""}${spreadBps} bps）${spyPctile != null ? `，美股核心宽基估值处于近 5 年 ${Math.round(spyPctile)}% 分位` : ""}。`
+      : "依据实时宏观利率、收益率曲线与权益估值时钟完成跨周期预期锚定。";
+
+  const rateRegimeNote = String(lab.optimizer_diagnostics?.rate_regime_note || macroClockSummary);
+
+  const rebalanceComparison = mc.rebalance_comparison
+    ? {
+        buyAndHoldP50: Math.round(Number(mc.rebalance_comparison.buy_and_hold_p50 || 0)),
+        annualRebalanceP50: Math.round(Number(mc.rebalance_comparison.annual_rebalance_p50 || 0)),
+        gain: Math.round(Number(mc.rebalance_comparison.annual_vs_hold_gain || 0)),
+        irrBps: Math.round(Number(mc.rebalance_comparison.annual_vs_hold_irr_bps || 0)),
+      }
+    : null;
+
+  const regimeComparison = Array.isArray(mc.regime_comparison)
+    ? mc.regime_comparison.map((rg: any) => ({
+        id: String(rg.id || ""),
+        labelZh: String(rg.label_zh || rg.id || ""),
+        terminalP50: Math.round(Number(rg.terminal_p50 || 0)),
+        terminalRealP50: Math.round(Number(rg.terminal_real_p50 || 0)),
+        terminalP10: Math.round(Number(rg.terminal_p10 || 0)),
+        irrP50Pct: Math.round(Number(rg.irr_p50 || 0) * 1000) / 10,
+        intradayDdP50Pct: Math.round(Math.abs(Number(rg.intraday_dd_p50 || 0)) * 1000) / 10,
+      }))
+    : [];
 
   const firstYearDiv =
     chart.length > 1 && chart[1]?.div_generated > 0
@@ -306,6 +384,8 @@ export function normalizeReportContext(raw: any): NormalizedReportContext {
         const weightPct = Math.round(weightDec * 1000) / 10;
         const stats = assetStats[isin] || {};
         const sleeveLabel = inferSleeveLabel(isin, stats.asset_class || "", stats);
+        const assetRoleLabel = ASSET_ROLE_LABELS[String(stats.asset_role || "")] || sleeveLabel;
+        const sampleConfidenceLabel = String(stats.sample_confidence_label || (stats.is_proxy ? "代理基准序列" : "标准样本校准"));
         const roleFromEdit = raw?.ai_narrative?.[`role_${isin}`];
         const fallbackRole =
           roleFromEdit ||
@@ -321,6 +401,8 @@ export function normalizeReportContext(raw: any): NormalizedReportContext {
           name: String(stats.name || isin),
           assetClass: String(stats.asset_class || sleeveLabel),
           sleeveLabel,
+          assetRoleLabel,
+          sampleConfidenceLabel,
           weightPct,
           amount: Math.round(capital * weightDec),
           divYieldPct: Math.round((stats.dividend_yield || 0) * 10000) / 100,
@@ -335,6 +417,8 @@ export function normalizeReportContext(raw: any): NormalizedReportContext {
       name: String(h.name || h.isin || ""),
       assetClass: String(h.sector || "核心资产"),
       sleeveLabel: inferSleeveLabel(String(h.isin || ""), String(h.sector || ""), {}),
+      assetRoleLabel: "核心战略配置",
+      sampleConfidenceLabel: "标准样本校准",
       weightPct: Number(h.weight || 0),
       amount: Math.round((capital * Number(h.weight || 0)) / 100),
       divYieldPct: 0,
@@ -482,6 +566,7 @@ export function normalizeReportContext(raw: any): NormalizedReportContext {
     divYieldPct,
     maxDrawdownPct,
     solvencyRatePct,
+    paymentRatePct,
     successRatePct,
     p10,
     p50,
@@ -493,6 +578,13 @@ export function normalizeReportContext(raw: any): NormalizedReportContext {
     ddP10Pct,
     ddP50Pct,
     ddP90Pct,
+    intradayDdP10Pct,
+    intradayDdP50Pct,
+    intradayDdAmount,
+    macroClockSummary,
+    rateRegimeNote,
+    rebalanceComparison,
+    regimeComparison,
     annualDivFirstYear: firstYearDiv,
     holdings,
     milestones,
@@ -517,15 +609,17 @@ export function buildDeterministicReportNarrative(ctx: NormalizedReportContext):
     : "结合您的资金期限与风险预算，本建议书以跨周期资产分散作为核心防线。";
 
   const withdrawalClause = ctx.hasWithdrawal
-    ? `在未来 ${ctx.years} 年内按计划执行资金提领的前提下，组合全程资金不断流保障率达 ${ctx.solvencyRatePct}%，期末中性净值（P50）预计达 ${p50Str}（折合今日真实购买力约 ${realStr}）。`
-    : `在 ${ctx.years} 年长期复利持有期间，组合方案长期稳健运行率达 ${ctx.solvencyRatePct}%（所有模拟路径均保持账户正结余不断流），期末中性净值（P50）预计达 ${p50Str}（折合今日购买力约 ${realStr}）。`;
+    ? `在未来 ${ctx.years} 年内按计划执行资金提领的前提下，模拟全程足额支付率为 ${reportPercent(ctx.hasWithdrawal ? ctx.paymentRatePct : ctx.solvencyRatePct)}，期末中性净值（P50）预计达 ${p50Str}（折合今日真实购买力约 ${realStr}）。`
+    : `在 ${ctx.years} 年长期复利持有期间，组合方案长期稳健运行率达 ${reportPercent(ctx.hasWithdrawal ? ctx.paymentRatePct : ctx.solvencyRatePct)}（按各年度末正余额统计），期末中性净值（P50）预计达 ${p50Str}（折合今日购买力约 ${realStr}）。`;
 
   const executive_summary =
     `尊敬的${ctx.clientName}：围绕您的核心目标「${ctx.goalsText}」与当前「${ctx.riskLabel}」风险预算，我们为您构建了 ${capStr} 规模的专属全球多资产配置方案。${rpClause}${extraClause}${withdrawalClause}`;
 
   const macro_and_strategy =
-    `本方案采用「${ctx.cmaLabel}」进行前瞻性收益与风险预算建模。在当前美元基准利率维持 4.5% 高位区间、美股核心成长指数估值分位较高且股权风险溢价（ERP）相对收窄的宏观环境下，方案采取“三层架构”分工协同：` +
-    (ctx.tacticalSummary ? ` ${ctx.tacticalSummary}` : " 以高确定性短债及优质固收锁定票息底仓，搭配低估值红利资产提供内生派息现金流，并保留全球核心权益捕捉长期通胀对冲与生产力复利。");
+    `本方案采用「${ctx.cmaLabel}」并结合样本真实年限收缩与幸存者偏差折扣进行前瞻建模。${ctx.macroClockSummary}在当前组合结构中，引擎按角色分工将底仓拆分为核心增长宽基、价值红利压舱与久期/抗通胀防线：` +
+    (ctx.tacticalSummary
+      ? ` ${ctx.tacticalSummary}`
+      : " 既防范超短债在降息周期下的再投资票息下滑，又避免单一历史周期外推带来的风格集中风险。");
 
   const holdings_commentary: Record<string, string> = {};
   for (const h of ctx.holdings) {
@@ -556,10 +650,13 @@ export function buildDeterministicReportNarrative(ctx: NormalizedReportContext):
     : "";
 
   const risk_and_stress_commentary =
-    `在 2,000 次前瞻蒙特卡洛压力模拟中，组合年化波动率为 ${ctx.volatilityPct}%，中性情景最大回撤约 ${ctx.ddP50Pct}%，极端 10% 逆风情景（P10）下回撤边界为 ${ctx.ddP10Pct}%。` +
+    `在 2,000 次多资产 Cholesky + 均值回归阻塞前瞻模拟中，组合年化波动率为 ${ctx.volatilityPct}%，年度收盘口径中性回撤约 ${ctx.ddP50Pct}%，布朗桥校准后的盘中峰值最大回撤预算为 ${ctx.intradayDdP50Pct}%（约合期初本金 ${fmtMoney(ctx.intradayDdAmount, ctx.ccySym)}），极端 10% 逆风情景（P10）下盘中回撤边界为 ${ctx.intradayDdP10Pct}%。` +
+    (ctx.rebalanceComparison && ctx.rebalanceComparison.gain > 0
+      ? ` 纪律化年度再平衡相比被动买入死拿，预计在 ${ctx.years} 年期额外增厚中位净值 ${fmtMoney(ctx.rebalanceComparison.gain, ctx.ccySym)}（年化约 +${ctx.rebalanceComparison.irrBps} bps）。`
+      : "") +
     (worstHistorical
-      ? ` 在历史真实危机回放中，即使面对「${worstHistorical.label}」，本组合历史最大回撤仍控制在 ${worstHistorical.max_drawdown_pct}% 以内，展现出显著优于单一股票头寸的抗跌韧性。`
-      : " 建议严格执行半年度检视或 ±5% 资产权重偏离自动再平衡纪律，在牛市适度兑现盈利反哺防线，在市场波动期保持长期配置定力，依托防御防线平稳穿越周期。") +
+      ? ` 在历史真实危机回放中，面对「${worstHistorical.label}」，本组合历史最大回撤控制在 ${worstHistorical.max_drawdown_pct}% 以内。`
+      : "") +
     rpRiskNote;
 
   return {
@@ -629,11 +726,14 @@ export async function generateClientReportNarrative(
 
 【量化模拟与建仓方案】
 - 组合名：${ctx.portfolioName} | 收益校准模型：${ctx.cmaLabel}
+- 实时宏观环境与样本口径：${ctx.macroClockSummary} ${ctx.rateRegimeNote}
 - 预期年化回报：${ctx.expectedReturnPct}% | 年化波动率：${ctx.volatilityPct}% | 夏普比率：${ctx.sharpeRatio} | 组合股息率：${ctx.divYieldPct}%
-- ${ctx.hasWithdrawal ? "全程不断流保障率" : "方案长期稳健运行率"}：${ctx.solvencyRatePct}% | 目标净值达成率：${ctx.successRatePct}% | P10/P50/P90 期末净值：${fmtMoney(ctx.p10, ctx.ccySym)} / ${fmtMoney(ctx.p50, ctx.ccySym)} / ${fmtMoney(ctx.p90, ctx.ccySym)}（P50折合今日购买力 ${fmtMoney(ctx.realP50, ctx.ccySym)}）
+- ${ctx.hasWithdrawal ? "全程足额支付率" : "方案长期稳健运行率"}：${reportPercent(ctx.hasWithdrawal ? ctx.paymentRatePct : ctx.solvencyRatePct)} | 目标净值达成率：${reportPercent(ctx.successRatePct)} | P10/P50/P90 期末净值：${fmtMoney(ctx.p10, ctx.ccySym)} / ${fmtMoney(ctx.p50, ctx.ccySym)} / ${fmtMoney(ctx.p90, ctx.ccySym)}（P50折合今日购买力 ${fmtMoney(ctx.realP50, ctx.ccySym)}）
+- 盘中峰值最大回撤心理预算：中性 P50 -${ctx.intradayDdP50Pct}%（约 ${fmtMoney(ctx.intradayDdAmount, ctx.ccySym)}）｜极端 P10 -${ctx.intradayDdP10Pct}%${ctx.rebalanceComparison ? ` ｜ 纪律再平衡 vs 死拿增厚 ${fmtMoney(ctx.rebalanceComparison.gain, ctx.ccySym)} (${ctx.rebalanceComparison.irrBps >= 0 ? "+" : ""}${ctx.rebalanceComparison.irrBps} bps/yr)` : ""}
 - 首年预计内生派息额：${fmtMoney(ctx.annualDivFirstYear, ctx.ccySym)}
 - 底层资产与建仓明细：
 ${holdingsText}
+${ctx.regimeComparison.length > 0 ? `\n【前瞻四大宏观周期剧本压测速览】\n${ctx.regimeComparison.map((rg) => `- ${rg.labelZh}: P50=${fmtMoney(rg.terminalP50, ctx.ccySym)}, P10=${fmtMoney(rg.terminalP10, ctx.ccySym)}, 中位IRR=${rg.irrP50Pct}%, 盘中回撤=-${rg.intradayDdP50Pct}%`).join("\n")}` : ""}
 
 【历史极端危机压力测试表现】
 ${stressText}
@@ -990,10 +1090,10 @@ export async function generateWealthReportDocx(rawPayload: any, env: Env): Promi
         }),
         new TableRow({
           children: [
-            makeCell(ctx.hasWithdrawal ? "全程资金不断流保障率" : "方案长期稳健运行率", { bold: true, fill: IVORY }),
-            makeCell(`${ctx.solvencyRatePct}%`, { bold: true, color: FOREST, fill: IVORY, align: AlignmentType.RIGHT }),
+            makeCell(ctx.hasWithdrawal ? "全程足额支付率" : "方案长期稳健运行率", { bold: true, fill: IVORY }),
+            makeCell(`${reportPercent(ctx.hasWithdrawal ? ctx.paymentRatePct : ctx.solvencyRatePct)}`, { bold: true, color: FOREST, fill: IVORY, align: AlignmentType.RIGHT }),
             makeCell(
-              `在 2,000 条模拟路径中，全 ${ctx.years} 年周期内账户净值始终大于零、未发生资金耗尽断流的路径比例（≥85% 属安全充裕区间）`,
+              `在 2,000 条模拟路径中，全 ${ctx.years} 年周期内${ctx.hasWithdrawal ? "计划提款均足额支付" : "各年末账户余额均大于零"}的路径比例`,
               { fill: IVORY }
             ),
           ],
@@ -1001,7 +1101,7 @@ export async function generateWealthReportDocx(rawPayload: any, env: Env): Promi
         new TableRow({
           children: [
             makeCell("期末目标达成率", { bold: true }),
-            makeCell(`${ctx.successRatePct}%`, { bold: true, align: AlignmentType.RIGHT }),
+            makeCell(`${reportPercent(ctx.successRatePct)}`, { bold: true, align: AlignmentType.RIGHT }),
             makeCell(
               ctx.targetGoal > 0
                 ? `期末资产净值达到或超过预设目标 ${fmtMoney(ctx.targetGoal, ctx.ccySym)} 的模拟路径比例`
@@ -1056,11 +1156,28 @@ export async function generateWealthReportDocx(rawPayload: any, env: Env): Promi
         }),
         new TableRow({
           children: [
-            makeCell("前瞻路径最大回撤 (中性 P50 / 逆风 P10)", { bold: true }),
-            makeCell(`${ctx.ddP50Pct}% / ${ctx.ddP10Pct}%`, { bold: true, color: "991B1B", align: AlignmentType.RIGHT }),
-            makeCell("模拟周期内从阶段高点到低谷的预期最大账面回落幅度，用于事前心理防线校准", {}),
+            makeCell("盘中峰值回撤预算 (布朗桥校准 P50 / 极端 P10)", { bold: true }),
+            makeCell(`-${ctx.intradayDdP50Pct}% (${fmtMoney(ctx.intradayDdAmount, ctx.ccySym)}) / -${ctx.intradayDdP10Pct}%`, { bold: true, color: "991B1B", align: AlignmentType.RIGHT }),
+            makeCell(`年度收盘回撤口径为 -${ctx.ddP50Pct}% / -${ctx.ddP10Pct}%；盘中校准口径更贴近实盘持有期间体感波动，建议事前写入心理预算`, {}),
           ],
         }),
+        ...(ctx.rebalanceComparison
+          ? [
+              new TableRow({
+                children: [
+                  makeCell("纪律年度再平衡 vs 被动死拿增益", { bold: true, fill: IVORY }),
+                  makeCell(
+                    `${ctx.rebalanceComparison.gain >= 0 ? "+" : ""}${fmtMoney(ctx.rebalanceComparison.gain, ctx.ccySym)} (${ctx.rebalanceComparison.irrBps >= 0 ? "+" : ""}${ctx.rebalanceComparison.irrBps} bps/年)`,
+                    { bold: true, color: FOREST, fill: IVORY, align: AlignmentType.RIGHT }
+                  ),
+                  makeCell(
+                    `年度再平衡 P50 终值 ${fmtMoney(ctx.rebalanceComparison.annualRebalanceP50, ctx.ccySym)}，对比被动买入死拿 ${fmtMoney(ctx.rebalanceComparison.buyAndHoldP50, ctx.ccySym)}`,
+                    { fill: IVORY }
+                  ),
+                ],
+              }),
+            ]
+          : []),
       ],
     }),
 
@@ -1086,7 +1203,7 @@ export async function generateWealthReportDocx(rawPayload: any, env: Env): Promi
           return new TableRow({
             children: [
               makeCell(h.isin, { bold: true, color: FOREST, fill }),
-              makeCell(`${h.name} [${h.sleeveLabel}]${h.isProxy ? ` (基准代理: ${h.proxyBenchmark})` : ""}`, { fill }),
+              makeCell(`${h.name} [${h.assetRoleLabel} · ${h.sampleConfidenceLabel}]${h.isProxy ? ` (基准代理: ${h.proxyBenchmark})` : ""}`, { fill }),
               makeCell(`${h.weightPct.toFixed(1)}%`, { bold: true, fill, align: AlignmentType.RIGHT }),
               makeCell(fmtMoney(h.amount, ctx.ccySym), { bold: true, fill, align: AlignmentType.RIGHT }),
               makeCell(h.divYieldPct > 0 ? `${h.divYieldPct.toFixed(2)}%` : "—", { fill, align: AlignmentType.RIGHT }),
@@ -1143,9 +1260,42 @@ export async function generateWealthReportDocx(rawPayload: any, env: Env): Promi
         ]
       : []),
 
-    // Chapter 05: Historical Stress Replay & Risk Boundaries
-    makeSectionTitle("05", "历史真实危机压力测试与风控边界"),
+    // Chapter 05: Forward 4-Regime Stress Matrix + Historical Stress Replay
+    makeSectionTitle("05", "前瞻宏观周期压力测试、历史危机回放与风控边界"),
     makeBodyParagraph(narrative.risk_and_stress_commentary),
+    ...(ctx.regimeComparison.length > 0
+      ? [
+          makeBodyParagraph("前瞻四大宏观周期剧本压测矩阵（Multi-Asset Cholesky Monte Carlo）：", 60),
+          new Table({
+            width: { size: 100, type: WidthType.PERCENTAGE },
+            rows: [
+              new TableRow({
+                children: [
+                  makeCell("前瞻宏观剧本", { bold: true, color: "FFFFFF", fill: FOREST }),
+                  makeCell("中位终值 (P50)", { bold: true, color: "FFFFFF", fill: FOREST, align: AlignmentType.RIGHT }),
+                  makeCell("今日购买力", { bold: true, color: "FFFFFF", fill: FOREST, align: AlignmentType.RIGHT }),
+                  makeCell("安全底线 (P10)", { bold: true, color: "FFFFFF", fill: FOREST, align: AlignmentType.RIGHT }),
+                  makeCell("中位 IRR", { bold: true, color: "FFFFFF", fill: FOREST, align: AlignmentType.RIGHT }),
+                  makeCell("盘中峰值回撤", { bold: true, color: "FFFFFF", fill: FOREST, align: AlignmentType.RIGHT }),
+                ],
+              }),
+              ...ctx.regimeComparison.map((rg, i) => {
+                const fill = i % 2 === 0 ? IVORY : "FFFFFF";
+                return new TableRow({
+                  children: [
+                    makeCell(rg.labelZh, { bold: true, fill }),
+                    makeCell(fmtMoney(rg.terminalP50, ctx.ccySym), { bold: true, color: FOREST, fill, align: AlignmentType.RIGHT }),
+                    makeCell(fmtMoney(rg.terminalRealP50, ctx.ccySym), { fill, align: AlignmentType.RIGHT }),
+                    makeCell(fmtMoney(rg.terminalP10, ctx.ccySym), { color: "28547A", fill, align: AlignmentType.RIGHT }),
+                    makeCell(`${rg.irrP50Pct}%`, { fill, align: AlignmentType.RIGHT }),
+                    makeCell(`-${rg.intradayDdP50Pct}%`, { bold: true, color: "991B1B", fill, align: AlignmentType.RIGHT }),
+                  ],
+                });
+              }),
+            ],
+          }),
+        ]
+      : []),
     ...(ctx.stressScenarios.length > 0
       ? [
           new Table({
@@ -1187,8 +1337,9 @@ export async function generateWealthReportDocx(rawPayload: any, env: Env): Promi
     // Chapter 06: Governance & Disclaimers
     makeSectionTitle("06", "后续陪伴纪律与重要合规声明"),
     makeBodyParagraph(
-      "• 再平衡纪律：建议设定 ±5% 权重偏离触发机制或每半年度定期检视，避免情绪化追涨杀跌。\n" +
-        "• 熊市应对守则：遭遇系统性回撤时优先动用货币/短债票息及分红安全垫应对现金需求，避免在估值底部折价变现核心权益。\n" +
+      `• 再平衡走廊纪律：严格执行年度或 ±5% 权益偏离逆向再平衡${ctx.rebalanceComparison && ctx.rebalanceComparison.gain > 0 ? `（预计较被动死拿额外增厚 ${fmtMoney(ctx.rebalanceComparison.gain, ctx.ccySym)} / +${ctx.rebalanceComparison.irrBps} bps/yr）` : ""}。\n` +
+        `• 利率与通胀切换守则：${ctx.macroClockSummary} 若降息启动，中久期美债与 TIPS 释放资本利得而超短债票息随之下行；若通胀反复，则依托 TIPS 与实物/红利仓位维持购买力。\n` +
+        `• 盘中深蹲事前契约：组合常态盘中峰值回撤预算约 -${ctx.intradayDdP50Pct}%（约 ${fmtMoney(ctx.intradayDdAmount, ctx.ccySym)}），极端市况优先动用货币/超短债票息及内生派息垫支取款，严禁在左侧情绪性止损。\n` +
         `• 顾问联系：${ctx.advisorName} 将持续为您跟踪组合漂移与宏观估值时钟变化。`
     ),
     new Paragraph({

@@ -31,6 +31,7 @@ import { authHeaders } from '../utils/auth';
 import XRayReportSection from './XRayReportSection';
 import { computePortfolioXRay } from '../utils/portfolioXRay';
 import { buildRiskProfileReportContext, evaluateLabAgainstConstraints } from '../utils/riskConstraints';
+import { buildStructuredLabReport } from '../utils/labReportTemplate';
 
 // ── 可编辑文本块（定义在外部，确保焦点与 DOM 稳定性）──────────────────────────
 const EditableText = ({ fieldKey, tag = 'p', style, className, children, editMode, editableFields, onBlur }) => {
@@ -259,7 +260,6 @@ const WealthReportContent = ({
   const riskScore = ci.risk_score;
   const envelope = ci.target_envelope || null;
   const portfolioTitle = ci.basket_title || '多资产全球配置专户方案';
-  const tacticalSummary = ci.tactical_summary_zh || '';
 
   const mcTargetKey = labData.mc_target_label || (labData.custom_portfolio ? 'custom_portfolio' : 'max_sharpe');
   const mcTargetPortfolio = useMemo(
@@ -285,9 +285,9 @@ const WealthReportContent = ({
   const withdrawal2 = parseFloat(labMcSettings.withdrawal_2) || 0;
   const hasWithdrawal = withdrawal1 > 0 || withdrawal2 > 0;
 
-  const solvencyRate = mcResult.solvency_rate ?? mcResult.success_rate ?? 1;
-  const solvencyPctStr = (solvencyRate * 100).toFixed(1);
-  const successPctStr = ((mcResult.success_rate ?? 1) * 100).toFixed(1);
+  const solvencyRate = hasWithdrawal ? mcResult.payment_rate : mcResult.solvency_rate;
+  const solvencyPctStr = solvencyRate == null ? '—' : (solvencyRate * 100).toFixed(1);
+  const successPctStr = mcResult.success_rate == null ? '—' : (mcResult.success_rate * 100).toFixed(1);
 
   const insStats = mcResult.insurance_stats || null;
   const insContribP50 = isCombined ? lastChartPoint.combined_p50 - lastChartPoint.p50 : 0;
@@ -462,6 +462,26 @@ const WealthReportContent = ({
     [stressTestData]
   );
 
+  const structuredTemplate = useMemo(
+    () =>
+      buildStructuredLabReport({
+        labData,
+        labMcSettings,
+        baseCurrency: currency,
+        clientInfo: enrichedClientInfo,
+        riskProfile,
+        availableStress,
+      }),
+    [labData, labMcSettings, currency, enrichedClientInfo, riskProfile, availableStress]
+  );
+  const roleHoldingMap = useMemo(() => {
+    const map = {};
+    structuredTemplate.roleHoldings.forEach((rh) => {
+      map[rh.isin] = rh;
+    });
+    return map;
+  }, [structuredTemplate.roleHoldings]);
+
   const goalText =
     clientGoals.length > 0
       ? clientGoals.map((g) => GOAL_LABELS[g] || g).join(' · ')
@@ -505,15 +525,15 @@ const WealthReportContent = ({
     ? `结合三维风险测评问卷（综合预算 L${riskProfile.effective_level}${riskProfile.ips_b3_tier ? `·${riskProfile.ips_b3_tier}` : ''}，能力 ${riskProfile.capacity_score} 分 × 心理 ${riskProfile.tolerance_score} 分${riskProfile.archetype ? `，「${riskProfile.archetype}」` : ''}），权益仓位严格校准于 ≤${riskProfile.max_equity_pct}% 约束内。`
     : '';
 
-  const defaultExecSummary = `${clientName ? `尊敬的${clientName}：` : ''}围绕您设定的核心目标「${goalText}」与「${riskLabelZh}」风险预算，本建议书构建了初始规模 ${sym}${numFmt(capital)}（${currency}）的跨周期配置方案。${riskProfileSummaryClause}${extraNotes ? `针对您特别提及的诉求（${extraNotes}），组合在流动性层级与权益风险暴露上均作了专项久期校准。` : ''}在 ${runYears} 年前瞻蒙特卡洛压力测试中，${hasWithdrawal ? '全周期资金不断流保障率' : '方案长期稳健运行率'}达 ${solvencyPctStr}%，期末中性预期净值达 ${sym}${numFmt(p50)}（折合今日购买力约 ${sym}${numFmt(realP50)}）。`;
+  const defaultExecSummary = `${clientName ? `尊敬的${clientName}：` : ''}围绕您设定的核心目标「${goalText}」与「${riskLabelZh}」风险预算，本建议书构建了初始规模 ${sym}${numFmt(capital)}（${currency}）的跨周期配置方案。${riskProfileSummaryClause}${extraNotes ? `针对您特别提及的诉求（${extraNotes}），组合在流动性层级与权益风险暴露上均作了专项久期校准。` : ''}在 ${runYears} 年前瞻蒙特卡洛压力测试中，${hasWithdrawal ? '全程足额支付率' : '方案长期稳健运行率'}达 ${solvencyPctStr}%，期末中性预期净值达 ${sym}${numFmt(p50)}（折合今日购买力约 ${sym}${numFmt(realP50)}）。`;
 
-  const defaultMacroStrategy = `本方案采用「${cmaLabel}」进行前瞻期望校准。针对当前美元无风险利率处于高位区间（短债收益率具备约 4.5% 确定性票息支撑）、而美股宽基核心指数估值分位较高且股权风险溢价（ERP）相对收窄的市场结构，组合采取三层防御与增长耦合设计：${tacticalSummary || '以短久期高息债构筑安全气垫与近期刚性用款专款锁仓，搭配低估值红利资产贡献内生派息，并保留核心宽基敞口对抗长期通胀购买力缩水。'}`;
+  const defaultMacroStrategy = structuredTemplate.narratives.macro_and_strategy;
 
   const defaultCashflowSolvency = hasWithdrawal
     ? `组合年化参考派息率达 ${divYieldPct.toFixed(2)}%，首年预计自动生成内生股息与票息现金流约 ${sym}${numFmt(firstYrDiv)}${withdrawal1 > 0 ? `（约可自然覆盖当期常规提领需求 ${divCoverRatio}%）` : ''}。${withdrawal2 > 0 ? `针对第 ${labMcSettings.withdrawal_start_2} 年预设的 ${sym}${numFmt(withdrawal2)} 专项大额支出，高息流动性底仓可提前隔离市场波动风险，杜绝熊市折价卖股。` : ''}`
     : `组合首年预计产生内生派息约 ${sym}${numFmt(firstYrDiv)}（参考派息率 ${divYieldPct.toFixed(2)}%）。在积累阶段，全部派息将自动触发分红再投资（DRIP），持续积累低成本份额、加速长期复利滚雪球。`;
 
-  const defaultRiskCommentary = `前瞻蒙特卡洛 2,000 条平行路径显示，组合年化波动率为 ${((mcTargetPortfolio.volatility || 0) * 100).toFixed(1)}%，中性情景最大回撤约 ${(Math.abs(dd.p50) * 100).toFixed(1)}%，极端逆风 P10 情景最大回撤边界为 ${(Math.abs(dd.p10) * 100).toFixed(1)}%。${riskProfile ? `对照您问卷设定的情绪失眠回撤线（-${riskProfile.insomnia_drawdown_pct}%）与水下耐受期（${riskProfile.underwater_tolerance_months} 个月），方案在常规周期内留有充分心理缓冲区${riskProfile.rebalance_pact_label ? `，并建议配合「${riskProfile.rebalance_pact_label}」事前纪律执行` : ''}。` : ''}${availableStress.length > 0 ? '历史极端危机压力窗口回放验证了多资产跨周期对冲韧性。' : ''}建议严守 ±5% 漂移再平衡或半年度定期检视纪律，顺周期锁利、逆周期保持筹码稳定。`;
+  const defaultRiskCommentary = structuredTemplate.narratives.risk_and_stress_commentary;
 
   const defaultAboutUs = `本《专属资产配置建议书 (IPS)》由 ${advisorName} 依托 WONDER Atelier 买方量化研究引擎编制。我们致力于以机构级风控标准与透明买方视角，协助家庭穿越宏观利率周期与市场波动。`;
   const defaultAboutService =
@@ -1132,7 +1152,7 @@ const WealthReportContent = ({
 
             <div className="ips-kpi-grid">
               <div className="ips-kpi-card">
-                <div className="ips-kpi-label">{hasWithdrawal ? '全程资金不断流率' : '方案长期稳健运行率'}</div>
+                <div className="ips-kpi-label">{hasWithdrawal ? '全程足额支付率' : '方案长期稳健运行率'}</div>
                 <div className="ips-kpi-value" style={{ color: solvencyRate >= 0.85 ? '#1E4D3B' : '#9A5B13' }}>
                   {solvencyPctStr}%
                 </div>
@@ -1199,6 +1219,37 @@ const WealthReportContent = ({
               <EditableText fieldKey="executive_summary" className="ips-prose" style={{ margin: 0 }} {...editProps}>
                 {defaultExecSummary}
               </EditableText>
+            </div>
+
+            {/* 🧾 30 秒核心体感账本 */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px', marginBottom: '12px' }}>
+              <div style={{ background: '#FAF8F3', border: '1px solid #DFDBD2', borderLeft: '3px solid #1E4D3B', borderRadius: '4px', padding: '9px 12px' }}>
+                <div style={{ fontSize: '0.68rem', color: '#57534E', fontWeight: 700 }}>体感预期 · 真实购买力</div>
+                <div className="ips-mono" style={{ fontSize: '1.05rem', fontWeight: 700, color: '#1E4D3B', marginTop: '2px' }}>
+                  {sym}{numFmt(structuredTemplate.feelLedger.realP50)}
+                </div>
+                <div style={{ fontSize: '0.68rem', color: '#78736A' }}>
+                  名义终值 {sym}{numFmt(structuredTemplate.feelLedger.p50)} · IRR {structuredTemplate.feelLedger.irrP50Pct}%
+                </div>
+              </div>
+              <div style={{ background: '#FAF8F3', border: '1px solid #DFDBD2', borderLeft: '3px solid #991B1B', borderRadius: '4px', padding: '9px 12px' }}>
+                <div style={{ fontSize: '0.68rem', color: '#991B1B', fontWeight: 700 }}>盘中峰值回撤心理预算</div>
+                <div className="ips-mono" style={{ fontSize: '1.05rem', fontWeight: 700, color: '#991B1B', marginTop: '2px' }}>
+                  -{structuredTemplate.feelLedger.intradayDdP50Pct}% ({sym}{numFmt(structuredTemplate.feelLedger.intradayDdAmount)})
+                </div>
+                <div style={{ fontSize: '0.68rem', color: '#78736A' }}>
+                  极端 10% 情景盘中回撤 -{structuredTemplate.feelLedger.intradayDdP10Pct}%
+                </div>
+              </div>
+              <div style={{ background: '#FAF8F3', border: '1px solid #DFDBD2', borderLeft: '3px solid #9A6F38', borderRadius: '4px', padding: '9px 12px' }}>
+                <div style={{ fontSize: '0.68rem', color: '#9A6F38', fontWeight: 700 }}>纪律再平衡 vs 死拿增益</div>
+                <div className="ips-mono" style={{ fontSize: '1.05rem', fontWeight: 700, color: '#9A6F38', marginTop: '2px' }}>
+                  {structuredTemplate.feelLedger.rebalanceGain >= 0 ? '+' : ''}{sym}{numFmt(structuredTemplate.feelLedger.rebalanceGain)}
+                </div>
+                <div style={{ fontSize: '0.68rem', color: '#78736A' }}>
+                  年化波动收割约 {structuredTemplate.feelLedger.rebalanceBps >= 0 ? '+' : ''}{structuredTemplate.feelLedger.rebalanceBps} bps
+                </div>
+              </div>
             </div>
 
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '12px' }}>
@@ -1367,7 +1418,9 @@ const WealthReportContent = ({
                   </tr>
                 </thead>
                 <tbody>
-                  {holdingRows.map((h) => (
+                  {holdingRows.map((h) => {
+                    const rh = roleHoldingMap[h.isin];
+                    return (
                     <tr key={h.isin}>
                       <td>
                         <span className={`ips-badge ${h.sleeve.badge === 'bronze' ? 'bronze' : ''}`}>
@@ -1377,7 +1430,7 @@ const WealthReportContent = ({
                       <td>
                         <div style={{ fontWeight: 600, color: '#141413' }}>{h.name}</div>
                         <div style={{ fontSize: '0.72rem', color: '#78736A', marginTop: '2px' }}>
-                          {h.sleeve.label} · {h.assetClass}
+                          {rh ? `${rh.roleLabel} · ${rh.confidenceDot} ${rh.confidenceText}` : `${h.sleeve.label} · ${h.assetClass}`}
                           {h.isProxy && h.proxyBenchmark ? ` (对标代理: ${h.proxyBenchmark})` : ''}
                         </div>
                       </td>
@@ -1396,7 +1449,8 @@ const WealthReportContent = ({
                         </EditableText>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
                 <tfoot>
                   <tr>
@@ -1603,10 +1657,10 @@ const WealthReportContent = ({
             >
               <div style={{ background: '#FAF8F3', border: '1px solid #DFDBD2', borderLeft: '3px solid #1E4D3B', borderRadius: '4px', padding: '10px 12px' }}>
                 <div style={{ fontSize: '0.76rem', fontWeight: 700, color: '#1E4D3B', marginBottom: '4px' }}>
-                  {hasWithdrawal ? '① 全程资金不断流率' : '① 方案长期稳健运行率'}（{solvencyPctStr}%）与达标率（{successPctStr}%）
+                  {hasWithdrawal ? '① 全程足额支付率' : '① 方案长期稳健运行率'}（{solvencyPctStr}%）与达标率（{successPctStr}%）
                 </div>
                 <p style={{ margin: 0, fontSize: '0.77rem', color: '#44403C', lineHeight: 1.58 }}>
-                  <strong>稳健运行率 / 不断流率</strong>衡量在 2,000 条模拟路径中，全 {runYears} 年期间账户净值始终大于零、从未枯竭断流的路径占比（≥85% 属安全充裕区）；<strong>目标达成率</strong>则指期末净值达到设定目标 {sym}{numFmt(labMcSettings.target)} 的路径占比。
+                  {hasWithdrawal ? "全程足额支付率衡量各年计划提款均足额支付的路径占比。" : "稳健运行率衡量各年末余额均大于零的路径占比。"}<strong>目标达成率</strong>统计满足全部提款且期末净值达到设定目标 {sym}{numFmt(labMcSettings.target)} 的路径占比。
                 </p>
               </div>
 
@@ -1710,6 +1764,38 @@ const WealthReportContent = ({
               {defaultRiskCommentary}
             </EditableText>
 
+            {structuredTemplate.regimeMatrix.length > 0 && (
+              <div style={{ overflowX: 'auto', marginBottom: '14px' }}>
+                <div style={{ fontSize: '0.78rem', fontWeight: 700, color: '#1E4D3B', marginBottom: '6px' }}>
+                  前瞻四大宏观周期剧本压测矩阵（Multi-Asset Cholesky Monte Carlo）
+                </div>
+                <table className="ips-table">
+                  <thead>
+                    <tr>
+                      <th>前瞻宏观剧本</th>
+                      <th style={{ textAlign: 'right' }}>中位终值 (P50)</th>
+                      <th style={{ textAlign: 'right' }}>今日购买力</th>
+                      <th style={{ textAlign: 'right' }}>安全底线 (P10)</th>
+                      <th style={{ textAlign: 'right' }}>中位 IRR</th>
+                      <th style={{ textAlign: 'right' }}>盘中峰值回撤</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {structuredTemplate.regimeMatrix.map((rg) => (
+                      <tr key={rg.id}>
+                        <td style={{ fontWeight: 600 }}>{rg.labelZh}</td>
+                        <td className="ips-mono" style={{ textAlign: 'right', fontWeight: 700, color: '#1E4D3B' }}>{sym}{numFmt(rg.terminalP50)}</td>
+                        <td className="ips-mono" style={{ textAlign: 'right' }}>{sym}{numFmt(rg.terminalRealP50)}</td>
+                        <td className="ips-mono" style={{ textAlign: 'right', color: '#28547A' }}>{sym}{numFmt(rg.terminalP10)}</td>
+                        <td className="ips-mono" style={{ textAlign: 'right' }}>{rg.irrP50Pct}%</td>
+                        <td className="ips-mono" style={{ textAlign: 'right', color: '#991B1B', fontWeight: 700 }}>{rg.intradayDdP50Pct}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
             {availableStress.length > 0 && (
               <div style={{ overflowX: 'auto', marginBottom: '14px' }}>
                 <table className="ips-table">
@@ -1748,23 +1834,26 @@ const WealthReportContent = ({
               </div>
             )}
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(250px, 1fr))', gap: '12px' }}>
-              <div style={{ background: '#FFFFFF', border: '1px solid #DFDBD2', borderLeft: '3px solid #991B1B', borderRadius: '4px', padding: '12px 14px' }}>
-                <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#991B1B', marginBottom: '6px' }}>
-                  系统性熊市防御应对守则
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '12px' }}>
+              {structuredTemplate.rebalancingGuardrails.map((g, idx) => (
+                <div
+                  key={g.title}
+                  style={{
+                    background: '#FFFFFF',
+                    border: '1px solid #DFDBD2',
+                    borderLeft: `3px solid ${idx === 2 ? '#991B1B' : idx === 1 ? '#9A6F38' : '#1E4D3B'}`,
+                    borderRadius: '4px',
+                    padding: '12px 14px',
+                  }}
+                >
+                  <div style={{ fontSize: '0.8rem', fontWeight: 700, color: idx === 2 ? '#991B1B' : idx === 1 ? '#9A6F38' : '#1E4D3B', marginBottom: '6px' }}>
+                    {g.title}
+                  </div>
+                  <p style={{ margin: 0, fontSize: '0.8rem', color: '#44403C', lineHeight: 1.65 }}>
+                    {g.body}
+                  </p>
                 </div>
-                <p style={{ margin: 0, fontSize: '0.8rem', color: '#44403C', lineHeight: 1.65 }}>
-                  保持长期配置定力，避免在市场波动低位被动减仓。优先使用组合内生派息、短期美债票息及保单备用现金度过 6–18 个月的市场下行窗口，保留底部筹码等待估值修复。
-                </p>
-              </div>
-              <div style={{ background: '#FFFFFF', border: '1px solid #DFDBD2', borderLeft: '3px solid #1E4D3B', borderRadius: '4px', padding: '12px 14px' }}>
-                <div style={{ fontSize: '0.8rem', fontWeight: 700, color: '#1E4D3B', marginBottom: '6px' }}>
-                  顺周期牛市再平衡锁利纪律
-                </div>
-                <p style={{ margin: 0, fontSize: '0.8rem', color: '#44403C', lineHeight: 1.65 }}>
-                  严格执行每半年度检视或单一资产权重偏离 ±5% 触发机械再平衡：自动兑现超涨高估值权益的浮盈，逆向加仓短债与低估红利，将整体波动风险严控在预算之内。
-                </p>
-              </div>
+              ))}
             </div>
           </section>
 

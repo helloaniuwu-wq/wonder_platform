@@ -1097,7 +1097,7 @@ function selectBenchmarkRecipe(fund: Partial<QuantFundCatalogRow> | null): Bench
     ac.includes("现金") ||
     ac.includes("cash") ||
     bmCode === "BIL" ||
-    ["IB01", "IB0D", "IBTU", "SGOV", "BIL"].includes(codeUpper) ||
+    ["IB01", "IB0D", "IBTU", "SGOV", "BIL", "TBIL", "USFR", "TFLO", "CSH2", "XEON"].includes(codeUpper) ||
     name.includes("美元現金") ||
     name.includes("美元现金") ||
     name.includes("货币") ||
@@ -1119,6 +1119,25 @@ function selectBenchmarkRecipe(fund: Partial<QuantFundCatalogRow> | null): Bench
       legs: [{ code: "BIL", weight: 1.0 }],
       betaMultiplier: 1.0,
       proxyLabel: "BIL 短期美债/美元现金基准",
+    };
+  }
+
+  // 1.5 黄金 / 贵金属实物对冲资产（优先拦截，避免未入库黄金 ETC 回退到 VT 股票基准）
+  if (
+    ac.includes("黄金") ||
+    ac.includes("商品") ||
+    ac.includes("gold") ||
+    ac.includes("commodity") ||
+    ["GLD", "IAU", "GLDM", "SGLD", "IGLN", "PHAU", "XGDU", "SGOL"].includes(codeUpper) ||
+    bmCode === "GLD" ||
+    nameLower.includes("gold") ||
+    nameLower.includes("precious metal") ||
+    name.includes("黄金")
+  ) {
+    return {
+      legs: [{ code: "GLD", weight: 1.0 }],
+      betaMultiplier: 1.0,
+      proxyLabel: "GLD 实物黄金基准",
     };
   }
 
@@ -1145,18 +1164,40 @@ function selectBenchmarkRecipe(fund: Partial<QuantFundCatalogRow> | null): Bench
     };
   }
 
-  // 3. 固定收益 / 债券基金
+  // 3. 固定收益 / 债券基金（含 TIPS 通胀保值美债）
   if (
     ac.includes("债") ||
     ac.includes("固收") ||
     ac.includes("bond") ||
     ac.includes("fixed") ||
+    ["IDTP", "ITPS", "TIP", "SCHP", "VTIP", "STIP", "VDTA", "VDTY", "CBU0", "CBU7", "IDTM", "IBTM", "AGGU", "AGGG", "VAGU", "CORP", "LQDE", "DTLA", "IDTL"].includes(codeUpper) ||
     name.includes("債券") ||
     name.includes("债券") ||
+    name.includes("通胀") ||
+    name.includes("国债") ||
     nameLower.includes("bond") ||
     nameLower.includes("fixed income") ||
-    nameLower.includes("treasury")
+    nameLower.includes("treasury") ||
+    nameLower.includes("tips") ||
+    nameLower.includes("inflation") ||
+    nameLower.includes("gilt") ||
+    nameLower.includes("sovereign")
   ) {
+    if (
+      ["IDTP", "ITPS", "TIP", "SCHP", "VTIP", "STIP"].includes(codeUpper) ||
+      nameLower.includes("tips") ||
+      nameLower.includes("inflation") ||
+      name.includes("通胀")
+    ) {
+      return {
+        legs: [
+          { code: "AGG", weight: 0.85 },
+          { code: "GLD", weight: 0.15 },
+        ],
+        betaMultiplier: 0.95,
+        proxyLabel: "TIPS 通胀保值美债合成基准",
+      };
+    }
     if (
       ["IBTA", "IBTS", "IDBT", "SHY"].includes(codeUpper) ||
       nameLower.includes("1-3yr") ||
@@ -1204,9 +1245,9 @@ function selectBenchmarkRecipe(fund: Partial<QuantFundCatalogRow> | null): Bench
     };
   }
 
-  // 4. 标普 500 & 纳指/科技成长（优先于泛美股/国际股票）
+  // 4. 标普 500 & 纳指/科技成长 & 价值因子（优先于泛美股/国际股票）
   if (
-    ["CNDX", "EQAC", "EQQQ", "EQQU", "IUIT", "QQQ", "QQQM", "XLK"].includes(codeUpper) ||
+    ["CNDX", "EQAC", "EQQQ", "EQQU", "IUIT", "QQQ", "QQQM", "XLK", "XNAS", "ANAU"].includes(codeUpper) ||
     nameLower.includes("nasdaq") ||
     nameLower.includes("information technology") ||
     name.includes("纳斯达克") ||
@@ -1222,8 +1263,17 @@ function selectBenchmarkRecipe(fund: Partial<QuantFundCatalogRow> | null): Bench
     const code = bmCode || "SPY";
     return {
       legs: [{ code, weight: 1.0 }],
-      betaMultiplier: ["CNDX", "EQAC", "EQQQ", "EQQU", "IUIT", "QQQ"].includes(codeUpper) ? 1.2 : 1.15,
+      betaMultiplier: ["CNDX", "EQAC", "EQQQ", "EQQU", "IUIT", "QQQ", "XNAS", "ANAU"].includes(codeUpper) ? 1.2 : 1.15,
       proxyLabel: `${code} 科技成长弹性校准基准`,
+    };
+  }
+
+  if (["IWVL", "USSC", "ZPRV", "ZPRX"].includes(codeUpper)) {
+    const isSmall = ["USSC", "ZPRV", "ZPRX"].includes(codeUpper);
+    return {
+      legs: [{ code: "SPY", weight: 1.0 }],
+      betaMultiplier: isSmall ? 1.08 : 0.95,
+      proxyLabel: isSmall ? "SPY 小盘价值因子基准" : "SPY 全球价值因子校准基准",
     };
   }
 

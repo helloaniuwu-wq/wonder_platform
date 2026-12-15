@@ -33,7 +33,10 @@ const CreatePortfolioModal = ({
             const nonEmpty = newPf.allocations.filter((a) => a.isin && a.isin.trim());
             const mergedIds = Array.from(new Set([...nonEmpty.map((a) => a.isin.trim()), ...ids]));
             const eq = mergedIds.length > 0 ? Number((1 / mergedIds.length).toFixed(4)) : 0;
-            const next = mergedIds.map((id, idx) => ({
+            const preserve = nonEmpty.some(a => Number(a.weight) > 0 || a.manual_price);
+            const next = preserve
+              ? [...nonEmpty, ...ids.map(isin => ({isin, weight:0, manual_price:''}))]
+              : mergedIds.map((id, idx) => ({
               isin: id,
               weight: idx === mergedIds.length - 1 ? Number((1 - eq * (mergedIds.length - 1)).toFixed(4)) : eq,
               manual_price: '',
@@ -239,7 +242,7 @@ const CreatePortfolioModal = ({
                   <button type="button" className="add-asset-btn" onClick={() => setNewPf({...newPf, allocations: [...newPf.allocations, {isin:'', weight:0, manual_price:''}]})}>+ Add Asset</button>
                   {quantFunds.length > 0 && (
                     <button type="button" className="add-asset-btn" onClick={() => setPickerOpen(true)} style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-                      <Database size={13} /> 从 309 只基金库选基
+                      <Database size={13} /> 从 {quantFunds.length} 只基金库选基
                     </button>
                   )}
                 </div>

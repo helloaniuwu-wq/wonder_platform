@@ -24,6 +24,7 @@ import {
 import XRayReportSection from './XRayReportSection';
 import { computePortfolioXRay } from '../utils/portfolioXRay';
 import { buildRiskProfileReportContext } from '../utils/riskConstraints';
+import { buildStructuredLabReport } from '../utils/labReportTemplate';
 
 const CURRENCY_SYMBOL_MAP = {
   USD: '$',
@@ -248,7 +249,7 @@ export default function ClientBriefReport({
     ? stressTestData.scenarios.filter((s) => s.available)
     : [];
 
-  const solvencyRate = mc.solvency_rate;
+  const solvencyRate = mc.payment_rate;
   const successRate = mc.success_rate;
   const useSolvencyPrimary = hasWithdrawal && solvencyRate != null;
 
@@ -256,8 +257,17 @@ export default function ClientBriefReport({
   const riskProfile = buildRiskProfileReportContext(clientInfo?.risk_profile || activeRiskConstraint);
   const enrichedClientInfo = riskProfile ? { ...(clientInfo || {}), risk_profile: riskProfile } : clientInfo;
   const riskBadge = clientInfo?.risk_label_zh || clientInfo?.risk_level || (riskProfile ? `L${riskProfile.effective_level} ${riskProfile.ips_b3_tier}` : '稳健均衡型');
-  const cmaLabel = settings.cma_mode === 'forward_looking' ? '前瞻估值利率修正 CMA' : '历史收缩均衡 CMA';
+  const cmaLabel = settings.cma_mode === 'forward_looking' ? '跨周期估值利率校准 CMA' : '历史收缩均衡 CMA';
   const todayStr = new Date().toISOString().slice(0, 10);
+  const structuredBrief = buildStructuredLabReport({
+    labData,
+    labMcSettings: settings,
+    baseCurrency: currency,
+    clientInfo: enrichedClientInfo,
+    riskProfile,
+    availableStress: availableStressScenarios,
+  });
+  const roleHoldingMap = Object.fromEntries(structuredBrief.roleHoldings.map((r) => [r.isin, r]));
 
   return (
     <div className="wealth-report-overlay" onClick={onClose}>
@@ -425,7 +435,7 @@ export default function ClientBriefReport({
           <section className="ips-kpi-grid ips-block-keep" aria-label="核心量化摘要指标">
             <div className="ips-kpi-card">
               <div className="ips-kpi-label">
-                {useSolvencyPrimary ? '现金流永续保障率 (SOLVENCY)' : '目标达成概率 (GOAL REACH)'}
+                {useSolvencyPrimary ? '全程足额支付率 (PAYMENTS)' : '目标达成概率 (GOAL REACH)'}
               </div>
               <div className="ips-kpi-value ips-mono">
                 {useSolvencyPrimary
@@ -436,7 +446,7 @@ export default function ClientBriefReport({
               </div>
               <div className="ips-kpi-sub">
                 {useSolvencyPrimary
-                  ? `期满零枯竭率 · 期末净值达标率 ${successRate != null ? fmtPct(successRate, 1) : '—'}`
+                  ? `含期末目标的达标率 ${successRate != null ? fmtPct(successRate, 1) : '—'}`
                   : '2,000 次蒙特卡洛路径达标概率'}
               </div>
             </div>
@@ -472,6 +482,35 @@ export default function ClientBriefReport({
                 P50 回撤 {p50DdStr} · P10 回撤 {p10DdStr}
               </div>
             </div>
+            {structuredBrief.regimeMatrix.length > 0 && (
+              <div style={{ marginTop: availableStressScenarios.length > 0 ? '14px' : '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', fontWeight: 700, color: '#1E4D3B', marginBottom: '6px' }}>
+                  前瞻四大宏观周期剧本耐受度速览 (Forward 4-Regime Matrix)
+                </div>
+                <table className="ips-table">
+                  <thead>
+                    <tr>
+                      <th>宏观周期剧本</th>
+                      <th style={{ textAlign: 'right' }}>中位终值 (P50)</th>
+                      <th style={{ textAlign: 'right' }}>安全底线 (P10)</th>
+                      <th style={{ textAlign: 'right' }}>中位 IRR</th>
+                      <th style={{ textAlign: 'right' }}>盘中峰值回撤</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {structuredBrief.regimeMatrix.map((rg) => (
+                      <tr key={rg.id}>
+                        <td style={{ fontWeight: 600 }}>{rg.labelZh}</td>
+                        <td className="ips-mono" style={{ textAlign: 'right', fontWeight: 700, color: '#1E4D3B' }}>{fmtCompact(rg.terminalP50, currency)}</td>
+                        <td className="ips-mono" style={{ textAlign: 'right', color: '#28547A' }}>{fmtCompact(rg.terminalP10, currency)}</td>
+                        <td className="ips-mono" style={{ textAlign: 'right' }}>{rg.irrP50Pct}%</td>
+                        <td className="ips-mono" style={{ textAlign: 'right', color: '#8C3B32', fontWeight: 700 }}>{rg.intradayDdP50Pct}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </section>
 
           {/* Section 1: Client Mandate & Extra Notes */}
@@ -526,6 +565,35 @@ export default function ClientBriefReport({
                 )}
               </div>
             )}
+            {structuredBrief.regimeMatrix.length > 0 && (
+              <div style={{ marginTop: availableStressScenarios.length > 0 ? '14px' : '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', fontWeight: 700, color: '#1E4D3B', marginBottom: '6px' }}>
+                  前瞻四大宏观周期剧本耐受度速览 (Forward 4-Regime Matrix)
+                </div>
+                <table className="ips-table">
+                  <thead>
+                    <tr>
+                      <th>宏观周期剧本</th>
+                      <th style={{ textAlign: 'right' }}>中位终值 (P50)</th>
+                      <th style={{ textAlign: 'right' }}>安全底线 (P10)</th>
+                      <th style={{ textAlign: 'right' }}>中位 IRR</th>
+                      <th style={{ textAlign: 'right' }}>盘中峰值回撤</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {structuredBrief.regimeMatrix.map((rg) => (
+                      <tr key={rg.id}>
+                        <td style={{ fontWeight: 600 }}>{rg.labelZh}</td>
+                        <td className="ips-mono" style={{ textAlign: 'right', fontWeight: 700, color: '#1E4D3B' }}>{fmtCompact(rg.terminalP50, currency)}</td>
+                        <td className="ips-mono" style={{ textAlign: 'right', color: '#28547A' }}>{fmtCompact(rg.terminalP10, currency)}</td>
+                        <td className="ips-mono" style={{ textAlign: 'right' }}>{rg.irrP50Pct}%</td>
+                        <td className="ips-mono" style={{ textAlign: 'right', color: '#8C3B32', fontWeight: 700 }}>{rg.intradayDdP50Pct}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </section>
 
           {/* Section 2: Initial Portfolio Allocation & Funding Schedule */}
@@ -552,6 +620,7 @@ export default function ClientBriefReport({
               <tbody>
                 {allocationsEntries.map((row) => {
                   const displayName = row.stats?.name && row.stats.name !== row.isin ? row.stats.name : row.isin;
+                  const rh = roleHoldingMap[row.isin];
                   const rawDy = row.stats?.dividend_yield;
                   const dyStr = rawDy != null
                     ? `${(Number(rawDy) > 1 ? Number(rawDy) : Number(rawDy) * 100).toFixed(2)}%`
@@ -561,7 +630,14 @@ export default function ClientBriefReport({
                       <td>
                         <span className="ips-badge">{row.isin}</span>
                       </td>
-                      <td style={{ fontWeight: 600, color: '#18201C' }}>{displayName}</td>
+                      <td>
+                        <div style={{ fontWeight: 600, color: '#18201C' }}>{displayName}</div>
+                        {rh && (
+                          <div style={{ fontSize: '0.68rem', color: '#5F6662' }}>
+                            {rh.roleLabel} · {rh.confidenceDot} {rh.confidenceText}
+                          </div>
+                        )}
+                      </td>
                       <td className="ips-mono" style={{ textAlign: 'right', fontWeight: 700, color: '#1E4D3B' }}>
                         {row.weightPct.toFixed(1)}%
                       </td>
@@ -596,6 +672,35 @@ export default function ClientBriefReport({
                 </tr>
               </tbody>
             </table>
+            {structuredBrief.regimeMatrix.length > 0 && (
+              <div style={{ marginTop: availableStressScenarios.length > 0 ? '14px' : '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', fontWeight: 700, color: '#1E4D3B', marginBottom: '6px' }}>
+                  前瞻四大宏观周期剧本耐受度速览 (Forward 4-Regime Matrix)
+                </div>
+                <table className="ips-table">
+                  <thead>
+                    <tr>
+                      <th>宏观周期剧本</th>
+                      <th style={{ textAlign: 'right' }}>中位终值 (P50)</th>
+                      <th style={{ textAlign: 'right' }}>安全底线 (P10)</th>
+                      <th style={{ textAlign: 'right' }}>中位 IRR</th>
+                      <th style={{ textAlign: 'right' }}>盘中峰值回撤</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {structuredBrief.regimeMatrix.map((rg) => (
+                      <tr key={rg.id}>
+                        <td style={{ fontWeight: 600 }}>{rg.labelZh}</td>
+                        <td className="ips-mono" style={{ textAlign: 'right', fontWeight: 700, color: '#1E4D3B' }}>{fmtCompact(rg.terminalP50, currency)}</td>
+                        <td className="ips-mono" style={{ textAlign: 'right', color: '#28547A' }}>{fmtCompact(rg.terminalP10, currency)}</td>
+                        <td className="ips-mono" style={{ textAlign: 'right' }}>{rg.irrP50Pct}%</td>
+                        <td className="ips-mono" style={{ textAlign: 'right', color: '#8C3B32', fontWeight: 700 }}>{rg.intradayDdP50Pct}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </section>
 
           {/* Section 3: Wealth Corridor Chart & Life Milestones */}
@@ -762,8 +867,37 @@ export default function ClientBriefReport({
               }}
             >
               <strong>蒙特卡洛指标速读（基于 2,000 次 GBM 相关性路径）：</strong>
-              <strong>稳健运行率 / 不断流率</strong>反映全周期账户净值始终 &gt; 0 的安全比例；<strong>P50</strong> 为中性规划中枢，<strong>P10</strong> 代表最差 10% 极端逆风底线（即 90% 概率高于此值）；<strong>实质购买力</strong>则已按 {inflation}% 年均通胀折现为今日物价水平。
+              <strong>全程足额支付率</strong>反映各年计划提款均足额支付的模拟路径占比。<strong>P50</strong> 为中性规划中枢，<strong>P10</strong> 代表最差 10% 极端逆风底线（即 90% 概率高于此值）；<strong>实质购买力</strong>则已按 {inflation}% 年均通胀折现为今日物价水平。
             </div>
+            {structuredBrief.regimeMatrix.length > 0 && (
+              <div style={{ marginTop: availableStressScenarios.length > 0 ? '14px' : '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', fontWeight: 700, color: '#1E4D3B', marginBottom: '6px' }}>
+                  前瞻四大宏观周期剧本耐受度速览 (Forward 4-Regime Matrix)
+                </div>
+                <table className="ips-table">
+                  <thead>
+                    <tr>
+                      <th>宏观周期剧本</th>
+                      <th style={{ textAlign: 'right' }}>中位终值 (P50)</th>
+                      <th style={{ textAlign: 'right' }}>安全底线 (P10)</th>
+                      <th style={{ textAlign: 'right' }}>中位 IRR</th>
+                      <th style={{ textAlign: 'right' }}>盘中峰值回撤</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {structuredBrief.regimeMatrix.map((rg) => (
+                      <tr key={rg.id}>
+                        <td style={{ fontWeight: 600 }}>{rg.labelZh}</td>
+                        <td className="ips-mono" style={{ textAlign: 'right', fontWeight: 700, color: '#1E4D3B' }}>{fmtCompact(rg.terminalP50, currency)}</td>
+                        <td className="ips-mono" style={{ textAlign: 'right', color: '#28547A' }}>{fmtCompact(rg.terminalP10, currency)}</td>
+                        <td className="ips-mono" style={{ textAlign: 'right' }}>{rg.irrP50Pct}%</td>
+                        <td className="ips-mono" style={{ textAlign: 'right', color: '#8C3B32', fontWeight: 700 }}>{rg.intradayDdP50Pct}%</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </section>
 
           {/* Section 4: Cashflow, Insurance & Stress-Test Summary */}
@@ -817,9 +951,15 @@ export default function ClientBriefReport({
                 </div>
                 <div style={{ fontSize: '0.8rem', color: '#333B37', lineHeight: 1.65 }}>
                   <div>
-                    <strong>路径最大回撤：</strong>
-                    中性 P50 <span className="ips-mono">{p50DdStr}</span> · 极端 P10 <span className="ips-mono" style={{ color: '#8C3B32' }}>{p10DdStr}</span>
+                    <strong>盘中峰值回撤预算：</strong>
+                    中性 P50 <span className="ips-mono" style={{ color: '#8C3B32', fontWeight: 700 }}>-{structuredBrief.feelLedger.intradayDdP50Pct}% ({fmtMoney(structuredBrief.feelLedger.intradayDdAmount, currency)})</span> · 极端 P10 <span className="ips-mono" style={{ color: '#8C3B32' }}>-{structuredBrief.feelLedger.intradayDdP10Pct}%</span>（年度口径 {p50DdStr}）
                   </div>
+                  {structuredBrief.feelLedger.rebalanceGain !== 0 && (
+                    <div>
+                      <strong>再平衡复利增厚：</strong>
+                      较死拿预计 <span className="ips-mono" style={{ color: '#1E4D3B', fontWeight: 700 }}>{structuredBrief.feelLedger.rebalanceGain >= 0 ? '+' : ''}{fmtCompact(structuredBrief.feelLedger.rebalanceGain, currency)}</span>（{structuredBrief.feelLedger.rebalanceBps >= 0 ? '+' : ''}{structuredBrief.feelLedger.rebalanceBps} bps/yr）
+                    </div>
+                  )}
                   {mc.insurance_stats ? (
                     <div>
                       <strong>保单护城河叠加：</strong>
@@ -875,6 +1015,35 @@ export default function ClientBriefReport({
                         <td className="ips-mono" style={{ textAlign: 'right', fontWeight: 700, color: '#8C3B32' }}>
                           {s.max_drawdown_pct}%
                         </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+            {structuredBrief.regimeMatrix.length > 0 && (
+              <div style={{ marginTop: availableStressScenarios.length > 0 ? '14px' : '10px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem', fontWeight: 700, color: '#1E4D3B', marginBottom: '6px' }}>
+                  前瞻四大宏观周期剧本耐受度速览 (Forward 4-Regime Matrix)
+                </div>
+                <table className="ips-table">
+                  <thead>
+                    <tr>
+                      <th>宏观周期剧本</th>
+                      <th style={{ textAlign: 'right' }}>中位终值 (P50)</th>
+                      <th style={{ textAlign: 'right' }}>安全底线 (P10)</th>
+                      <th style={{ textAlign: 'right' }}>中位 IRR</th>
+                      <th style={{ textAlign: 'right' }}>盘中峰值回撤</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {structuredBrief.regimeMatrix.map((rg) => (
+                      <tr key={rg.id}>
+                        <td style={{ fontWeight: 600 }}>{rg.labelZh}</td>
+                        <td className="ips-mono" style={{ textAlign: 'right', fontWeight: 700, color: '#1E4D3B' }}>{fmtCompact(rg.terminalP50, currency)}</td>
+                        <td className="ips-mono" style={{ textAlign: 'right', color: '#28547A' }}>{fmtCompact(rg.terminalP10, currency)}</td>
+                        <td className="ips-mono" style={{ textAlign: 'right' }}>{rg.irrP50Pct}%</td>
+                        <td className="ips-mono" style={{ textAlign: 'right', color: '#8C3B32', fontWeight: 700 }}>{rg.intradayDdP50Pct}%</td>
                       </tr>
                     ))}
                   </tbody>

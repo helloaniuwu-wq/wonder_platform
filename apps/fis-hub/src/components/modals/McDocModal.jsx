@@ -27,16 +27,16 @@ const McDocModal = ({ showMcDoc, setShowMcDoc }) => {
           </div>
 
           <h3>1. Function Overview</h3>
-          <p>Monte Carlo simulation is a statistical tool used to assess future portfolio performance through 10,000 random market scenarios. It is based on historical returns and volatility, providing a range of probable outcomes for your investment horizon.</p>
+          <p>The Monte Carlo simulation assesses future portfolio outcomes across <b>2,000 correlated multi-asset paths</b> (plus 4 macro regime stress matrices & rebalancing alpha benchmarks), rather than a single linear average.</p>
 
-          <h3>2. Core Algorithm: Geometric Brownian Motion (GBM)</h3>
-          <p>The system uses <b>Geometric Brownian Motion (GBM)</b>, the industry standard for modeling asset price paths. Unlike a simple average growth calculation, GBM accounts for <b>stochastic volatility</b> and logarithmic returns, ensuring that the simulated paths mirror real-world price behavior.</p>
+          <h3>2. Core Engine: Multi-Asset Cholesky + Mean-Reversion Damping</h3>
+          <p>Instead of collapsing the portfolio into a single-asset random walk, the engine runs <b>Cholesky Decomposition</b> across active assets using cross-cycle Ledoit-Wolf shrunk covariance and applies gentle <b>mean-reversion / pull-to-par damping</b> (stronger for fixed income, milder for equities) so long-term cones remain economically realistic.</p>
           <div style={{ background: 'var(--surface-subtle)', border: '1px solid var(--border-subtle)', padding: '14px', borderRadius: 'var(--card-radius)', fontFamily: 'var(--font-mono)', color: 'var(--text-primary)', marginBottom: '15px' }}>
-            S(t) = S(0) * exp[(μ - 0.5 * σ²)t + σ * W(t)]
+            r_k(t) = exp[ (μ_k - 0.5 σ_k²) - κ_k · u_k(t-1) + (L · Z_t)_k ] - 1
           </div>
-          <p><b>Multi-Asset Alignment:</b> When multiple assets are optimized (Max Sharpe, etc.), the engine uses <b>Cholesky Decomposition</b> to correlate the random movements, ensuring that assets like VOO and QQQ which historically move together continue to do so in the simulation.</p>
+          <p><b>Sample Confidence & Rate-Cycle Calibration:</b> Assets with &lt;3Y real un-stitched history anchor 100% to cross-cycle priors (0% short-sample extrapolation), while 3–9Y holdings receive survivorship-bias haircuts. Bond expectations explicitly price yield-to-maturity, roll-down, and short-rate reinvestment decay rather than extrapolating 5-year rate-hike losses.</p>
 
-          <h3>3. Parameter Guide</h3>
+          <h3>3. Parameters, Rebalancing & Regimes</h3>
           <div className="table-container" style={{ marginBottom: '20px' }}>
             <table>
               <thead>
@@ -46,10 +46,10 @@ const McDocModal = ({ showMcDoc, setShowMcDoc }) => {
                 </tr>
               </thead>
               <tbody>
-                <tr><td><b>Annual Add</b></td><td>Fixed nominal amount added every year. Overrides initial capital scale.</td></tr>
-                <tr><td><b>Annual Draw</b></td><td style={{ color: 'var(--danger)' }}>Amount withdrawn annually. <b>Adjusted for inflation</b> every year automatically.</td></tr>
-                <tr><td><b>Inflation %</b></td><td>Simulated annual price increase. Adjusts withdrawal targets and purchasing power.</td></tr>
-                <tr><td><b>Stress Mode</b></td><td>Crisis scenario where all asset correlations spike to 0.8, testing diversification failure.</td></tr>
+                <tr><td><b>Rebalance Discipline</b></td><td>Compare <b>Annual</b>, <b>±5% Valuation Corridor</b>, and <b>Buy &amp; Hold</b> (tracks volatility-harvesting bonus in bps/yr).</td></tr>
+                <tr><td><b>4 Macro Regimes</b></td><td>Baseline Cross-Cycle, Rate-Cut Slowdown, Stagflation Re-Hike, and 3-Year Early Bear Sequence Risk.</td></tr>
+                <tr><td><b>Intraday Drawdown Cal.</b></td><td>Brownian-bridge adjustment converting discrete year-end drawdowns into realistic intra-year peak-to-trough depth.</td></tr>
+                <tr><td><b>Annual Add / Draw</b></td><td>Withdrawals precede contributions and can adjust for inflation automatically.</td></tr>
               </tbody>
             </table>
           </div>

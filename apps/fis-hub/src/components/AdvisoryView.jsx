@@ -152,9 +152,9 @@ const AdvisoryView = ({
 
   const [step, setStep] = useState(() => (sessionDraft?.result ? sessionDraft.step || 2 : sessionDraft?.step || 1)); // 1 = Profile Intake, 2 = Recommendations
   const [clientName, setClientName] = useState(() => sessionDraft?.formData?.clientName ?? '');
-  const [age, setAge] = useState(() => sessionDraft?.formData?.age ?? '42');
+  const [age, setAge] = useState(() => sessionDraft?.formData?.age ?? '');
   const [horizonYears, setHorizonYears] = useState(() => sessionDraft?.formData?.horizonYears ?? 10);
-  const [initialCapital, setInitialCapital] = useState(() => sessionDraft?.formData?.initialCapital ?? 500000);
+  const [initialCapital, setInitialCapital] = useState(() => sessionDraft?.formData?.initialCapital ?? '');
   const [currency, setCurrency] = useState(() => sessionDraft?.formData?.currency ?? 'USD');
   const [primaryGoal, setPrimaryGoal] = useState(() => sessionDraft?.formData?.primaryGoal ?? 'balanced');
   const [productScope, setProductScope] = useState(() => sessionDraft?.formData?.productScope ?? 'all');
@@ -208,6 +208,7 @@ const AdvisoryView = ({
   const [aiSavedNotice, setAiSavedNotice] = useState('');
   const [activeSavedId, setActiveSavedId] = useState(() => sessionDraft?.activeSavedId ?? null);
   const [riskPickerOpen, setRiskPickerOpen] = useState(false);
+  const [preliminary, setPreliminary] = useState(() => sessionDraft?.formData?.preliminary ?? true);
   const [syncedRiskSummary, setSyncedRiskSummary] = useState(() => sessionDraft?.syncedRiskSummary ?? null);
 
   const currentBasket = (result?.custom_fund_baskets || [])[selectedBasketIndex] || result?.custom_fund_baskets?.[0] || null;
@@ -234,7 +235,7 @@ const AdvisoryView = ({
           principalGrowthPriority,
           ilpPlanned,
           answers,
-          manualRiskTier,
+          manualRiskTier, preliminary,
           extraNotes,
         },
         result,
@@ -261,7 +262,7 @@ const AdvisoryView = ({
     principalGrowthPriority,
     ilpPlanned,
     answers,
-    manualRiskTier,
+    manualRiskTier, preliminary,
     extraNotes,
     result,
     aiAnalysisByBasket,
@@ -316,6 +317,7 @@ const AdvisoryView = ({
       const cleaned = String(prev || '').trim();
       return cleaned ? `${mapped.extraNotes}\n\n${cleaned}` : mapped.extraNotes;
     });
+    setResult(null);
     setSyncedRiskSummary(mapped.constraints);
     setStep(1);
   }, []);
@@ -397,7 +399,10 @@ const AdvisoryView = ({
         client_name: clientName.trim(),
         age: age ? parseInt(age, 10) : null,
         horizon_years: Number(horizonYears) || 10,
-        initial_capital: Number(initialCapital) || 500000,
+        initial_capital: Number(initialCapital),
+        preliminary,
+        max_equity_pct: syncedRiskSummary?.max_equity_pct,
+        max_drawdown_budget_pct: syncedRiskSummary?.max_drawdown_budget_pct,
         currency,
         primary_goal: primaryGoal,
         risk_score: effectiveScore,
@@ -462,7 +467,7 @@ const AdvisoryView = ({
         principalGrowthPriority,
         ilpPlanned,
         answers,
-        manualRiskTier,
+        manualRiskTier, preliminary, syncedRiskSummary,
         extraNotes,
       },
       result: nextResult,
@@ -504,9 +509,10 @@ const AdvisoryView = ({
   const handleResetAdvisorySession = () => {
     setStep(1);
     setClientName('');
-    setAge('42');
+    setAge('');
     setHorizonYears(10);
-    setInitialCapital(500000);
+    setInitialCapital('');
+    setPreliminary(true);
     setCurrency('USD');
     setPrimaryGoal('balanced');
     setProductScope('all');
@@ -533,9 +539,11 @@ const AdvisoryView = ({
     if (!record || !record.formData) return;
     const f = record.formData;
     setClientName(f.clientName || '');
-    setAge(f.age || '42');
+    setAge(f.age || '');
     setHorizonYears(f.horizonYears || 10);
-    setInitialCapital(f.initialCapital || 500000);
+    setInitialCapital(f.initialCapital || '');
+    setPreliminary(f.preliminary ?? true);
+    setSyncedRiskSummary(f.syncedRiskSummary ?? null);
     setCurrency(f.currency || 'USD');
     setPrimaryGoal(f.primaryGoal || 'balanced');
     setProductScope(f.productScope || 'all');
@@ -815,7 +823,7 @@ const AdvisoryView = ({
       ...(prof || {}),
       client_name: clientName.trim() || prof?.client_name || '',
       age: age ? parseInt(age, 10) : prof?.age || null,
-      initial_capital: Number(initialCapital) || prof?.initial_capital || 500000,
+      initial_capital: Number(prof?.initial_capital || initialCapital),
       horizon_years: Number(horizonYears) || prof?.horizon_years || 10,
       annual_withdrawal: annualWithdrawal ? parseFloat(annualWithdrawal) : prof?.annual_withdrawal || 0,
       currency: currency || prof?.currency || 'USD',
@@ -825,6 +833,7 @@ const AdvisoryView = ({
       risk_level: effectiveTier,
       risk_label_zh: envelope?.risk_label_zh || tierMeta.zh,
       risk_score: effectiveScore,
+      risk_constraints: syncedRiskSummary || null,
       target_envelope: envelope || null,
       basket_title: title || '',
       holdings_rationale: rationaleMap,
@@ -860,6 +869,7 @@ const AdvisoryView = ({
       title_en: `${basket.title_en || 'Quant Basket'} (AI Adjusted)`,
       holdings: mergeTacticalHoldingsIntoBasket(basket.holdings, tactical.adjusted_holdings),
     };
+    if (prof?.preliminary !== false) return setError(isEn ? 'Confirm inputs first' : '请先确认资料并重新测算');
     onCreatePortfolio(adjustedBasket, prof);
   };
 
@@ -977,7 +987,17 @@ const AdvisoryView = ({
 
       {/* ── STEP 1: CLIENT PROFILE & NEEDS INTAKE ─────────────────────────────── */}
       {step === 1 && (
-        <form onSubmit={handleSubmit}>
+        <form onSubmit={handleSubmit} onChange={() => setResult(null)}>
+          <section className="glass-card" style={{marginBottom:16}}>
+            <label style={{display:'flex',alignItems:'center',gap:8}}>
+              <input type="checkbox" checked={preliminary} onChange={e => setPreliminary(e.target.checked)}/>
+              {isEn ? 'Preliminary illustration' : '初步方案 · 资料尚未确认'}
+            </label>
+            <p>{preliminary
+              ? (isEn ? 'Enter an illustrative amount and currency. Horizon and risk inputs are assumptions until confirmed.'
+                : '填写测算金额、币种及目标即可演示。期限与风险选项暂作假设，可保存后补充。')
+              : (isEn ? 'Verify the inputs and platform terms before proceeding.' : '请核实金额、期限、风险问卷与产品渠道。')}</p>
+          </section>
           {syncedRiskSummary && (
             <div
               className="glass-card"
@@ -1003,14 +1023,14 @@ const AdvisoryView = ({
               </div>
               <button
                 type="button"
-                onClick={() => setSyncedRiskSummary(null)}
+                onClick={() => { setSyncedRiskSummary(null); setResult(null); }}
                 style={{ background: 'transparent', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}
               >
                 <X size={15} />
               </button>
             </div>
           )}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(380px, 1fr))', gap: '20px' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 380px), 1fr))', gap: '20px' }}>
             {/* Left Card: Demographics, Capital & Objectives */}
             <section className="glass-card" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: '8px', borderBottom: '1px solid var(--border-subtle)', paddingBottom: '10px' }}>
@@ -1047,9 +1067,10 @@ const AdvisoryView = ({
                   <label>{isEn ? 'Initial Capital' : '初始可配置资金'}</label>
                   <input
                     type="number"
-                    min={1000}
-                    step={1000}
+                    min={0.01}
+                    step="0.01"
                     required
+                    placeholder={isEn ? 'Actual or illustrative amount' : '实际金额或演示金额'}
                     value={initialCapital}
                     onChange={(e) => setInitialCapital(e.target.value)}
                   />
@@ -1450,8 +1471,8 @@ const AdvisoryView = ({
               >
                 <Sparkles size={16} />
                 {loading
-                  ? (isEn ? 'Generating Dual-Track Recommendations...' : '正在测算匹配现有组合与 306 基金库...')
-                  : (isEn ? 'Generate Client Recommendations →' : '生成智能配置推荐方案 →')}
+                  ? (isEn ? 'Generating Dual-Track Recommendations...' : '正在匹配现有组合与基金库…')
+                  : (isEn ? 'Generate Client Recommendations →' : '生成候选方案 →')}
               </button>
             </div>
           </section>
@@ -1461,6 +1482,22 @@ const AdvisoryView = ({
       {/* ── STEP 2: DUAL-TRACK RECOMMENDATIONS ─────────────────────────────────── */}
       {step === 2 && result && envelope && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '22px' }}>
+          {prof?.preliminary !== false && <section className="glass-card" role="status">
+            <strong>{isEn ? 'Preliminary illustration · inputs to confirm' : '初步演示 · 尚未确认客户适配性'}</strong>
+            <p>{isEn ? 'Confirm amount, horizon, risk tolerance and available products.' :
+              '请核实测算金额、期限、可承受损失及渠道。下列组合只用于比较，需核对产品门槛、费用和流动性。'}</p>
+            <p>{isEn ? 'Next questions' : '下次沟通'} · {[
+              !prof?.annual_withdrawal && (isEn ? 'Annual spending gap?' : '全年资金缺口是多少？'),
+              !syncedRiskSummary && (isEn ? 'Acceptable loss?' : '能够接受多大回撤？'),
+              prof?.product_scope === 'all' && (isEn ? 'Available platform?' : '实际使用哪个平台？'),
+              isEn ? 'Upcoming large expenses?' : '未来三年有哪些大额开支？'
+            ].filter(Boolean).slice(0,3).join(' ')}</p>
+            {prof?.annual_withdrawal > 0 && <p>{isEn ? 'Years at zero growth, excluding fees and inflation' : '零增长、无其他收支且未计费用与通胀的理论持续年数'} · {(prof.initial_capital / prof.annual_withdrawal).toFixed(1)}</p>}
+          </section>}
+          {!result.custom_fund_baskets?.length && <section className="glass-card" role="alert">
+            {isEn ? 'No candidate meets the current filters and limits. Check availability, weights and risk limits.' :
+              '本次未生成符合限制的候选组合。请核对渠道可选基金数量、权重上限与历史回撤预算。其他模板仅供比较。'}
+          </section>}
           {/* Client Summary & Target Envelope Strip */}
           <section className="glass-card" style={{ borderTop: '3px solid var(--accent-color)' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: '12px', marginBottom: '14px' }}>
@@ -1889,6 +1926,7 @@ const AdvisoryView = ({
                       type="button"
                       className="action-btn-secondary"
                       style={{ flex: 1, justifyContent: 'center' }}
+                      disabled={prof?.preliminary !== false} title={prof?.preliminary !== false ? (isEn ? "Confirm inputs first" : "请先确认客户资料并重新测算") : undefined}
                       onClick={() => onCreatePortfolio(basket, prof)}
                     >
                       <PlusCircle size={15} /> {isEn ? 'Create Live Portfolio' : '一键创建实盘跟踪组合'}
