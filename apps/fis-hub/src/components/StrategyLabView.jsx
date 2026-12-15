@@ -1881,8 +1881,8 @@ const StrategyLabView = ({
                 </div>
                 <p style={{ fontSize: '0.8rem', color: 'var(--text-secondary)', margin: 0 }}>
                   {labData.custom_portfolio
-                    ? `多资产 Cholesky 蒙特卡洛（2,000 条路径 · 含均值回归与样本年限收缩）· 应用于：自定义配置`
-                    : `多资产 Cholesky 蒙特卡洛（2,000 条路径 · 含均值回归与样本年限收缩）· 应用于：最大夏普组合`}
+                    ? `多资产 Cholesky 蒙特卡洛（1,000 条对偶降方差路径 · 含均值回归与样本年限收缩）· 应用于：自定义配置`
+                    : `多资产 Cholesky 蒙特卡洛（1,000 条对偶降方差路径 · 含均值回归与样本年限收缩）· 应用于：最大夏普组合`}
                   {labData.monte_carlo.stressed_volatility && (
                     <span style={{ color: 'var(--danger)', fontWeight: 600, marginLeft: '6px' }}>(压力波动率放大模式已启用)</span>
                   )}

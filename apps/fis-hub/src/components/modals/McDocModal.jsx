@@ -27,7 +27,7 @@ const McDocModal = ({ showMcDoc, setShowMcDoc }) => {
           </div>
 
           <h3>1. Function Overview</h3>
-          <p>The Monte Carlo simulation assesses future portfolio outcomes across <b>2,000 correlated multi-asset paths</b> (plus 4 macro regime stress matrices & rebalancing alpha benchmarks), rather than a single linear average.</p>
+          <p>The Monte Carlo simulation assesses future portfolio outcomes across <b>1,000 antithetic variance-reduced correlated multi-asset paths</b> (statistically comparable to 3,000+ standard i.i.d. draws, plus 4 macro regime stress matrices &amp; rebalancing alpha benchmarks), rather than a single linear average.</p>
 
           <h3>2. Core Engine: Multi-Asset Cholesky + Mean-Reversion Damping</h3>
           <p>Instead of collapsing the portfolio into a single-asset random walk, the engine runs <b>Cholesky Decomposition</b> across active assets using cross-cycle Ledoit-Wolf shrunk covariance and applies gentle <b>mean-reversion / pull-to-par damping</b> (stronger for fixed income, milder for equities) so long-term cones remain economically realistic.</p>

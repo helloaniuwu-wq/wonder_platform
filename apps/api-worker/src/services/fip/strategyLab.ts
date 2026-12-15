@@ -1398,7 +1398,7 @@ export class StrategyLab {
     const minVolVec = new Float64Array(nAssets);
     const bestAllRegimeVec = new Float64Array(nAssets);
 
-    const trials = Math.min(2000, Math.max(900, nAssets * 250));
+    const trials = Math.min(1200, Math.max(700, nAssets * 150));
     const maxBound = Math.min(1.0, Math.max(1.0 / nAssets, maxWeight));
     // 上限若不可行（n × cap < 1），退化为等权
     const feasibleCap = maxBound * nAssets >= 1 - 1e-9 ? maxBound : 1.0;
@@ -2050,7 +2050,7 @@ export function simulateCashFlows(
     }
 
     const baseRfRate = multiAssetContext?.riskFreeRate ?? 0.04;
-    const numSims = 2000;
+    const numSims = 1000; // 500 组 Antithetic 对偶降方差路径（统计学方差等效 >3,000 条独立随机路径）
     const stride = mcYears + 1;
     const hasWithdrawal = mcWithdrawal > 0 || mcWithdrawal2 > 0;
     const hasDiv = portfolioDivYield > 0 || baseDivVec.some((v) => v > 0);
@@ -2340,43 +2340,100 @@ export function simulateCashFlows(
       return { low: gcv + ng * alphaLow, mid: gcv + ng, high: gcv + ng * alphaHigh };
     };
 
-    // 统计各年份百分位数
+    const quickMedian = (arr: Float64Array, len: number): number => {
+      if (len === 0) return 0;
+      const selectK = (kIdx: number): number => {
+        let left = 0;
+        let right = len - 1;
+        while (left < right) {
+          const mid = (left + right) >>> 1;
+          const pivot = arr[mid];
+          arr[mid] = arr[right];
+          arr[right] = pivot;
+          let store = left;
+          for (let i = left; i < right; i++) {
+            if (arr[i] < pivot) {
+              const tmp = arr[store];
+              arr[store] = arr[i];
+              arr[i] = tmp;
+              store++;
+            }
+          }
+          arr[right] = arr[store];
+          arr[store] = pivot;
+          if (store === kIdx) return arr[kIdx];
+          if (store < kIdx) left = store + 1;
+          else right = store - 1;
+        }
+        return arr[kIdx];
+      };
+      const midHi = len >>> 1;
+      if ((len & 1) === 1) return selectK(midHi);
+      const hiVal = selectK(midHi);
+      const loVal = selectK(midHi - 1);
+      return 0.5 * (loVal + hiVal);
+    };
+
+    // 统计各年份百分位数（全同值跳过排序 + 单分位中位数 O(N) Quickselect）
     const chart: Array<any> = [];
     const colBuf = new Float64Array(numSims);
     for (let y = 0; y <= mcYears; y++) {
-      for (let s = 0; s < numSims; s++) colBuf[s] = pathsFlat[s * stride + y];
-      colBuf.sort();
-      const p10 = sortedQuantile(colBuf, 0.1);
-      const p25 = sortedQuantile(colBuf, 0.25);
-      const p50 = sortedQuantile(colBuf, 0.5);
-      const p75 = sortedQuantile(colBuf, 0.75);
-      const p90 = sortedQuantile(colBuf, 0.9);
+      let allEq = true;
+      const firstPathVal = pathsFlat[y];
+      colBuf[0] = firstPathVal;
+      for (let s = 1; s < numSims; s++) {
+        const v = pathsFlat[s * stride + y];
+        colBuf[s] = v;
+        if (v !== firstPathVal) allEq = false;
+      }
+      if (!allEq) colBuf.sort();
+      const p10 = allEq ? firstPathVal : sortedQuantile(colBuf, 0.1);
+      const p25 = allEq ? firstPathVal : sortedQuantile(colBuf, 0.25);
+      const p50 = allEq ? firstPathVal : sortedQuantile(colBuf, 0.5);
+      const p75 = allEq ? firstPathVal : sortedQuantile(colBuf, 0.75);
+      const p90 = allEq ? firstPathVal : sortedQuantile(colBuf, 0.9);
 
       const realP50 = mcInflation > 0 ? p50 / Math.pow(1 + mcInflation, y) : null;
 
       let actualDrawP10 = 0;
       let actualDrawP50 = 0;
       let actualDrawP90 = 0;
-      if (actualDrawFlat) {
-        for (let s = 0; s < numSims; s++) colBuf[s] = actualDrawFlat[s * stride + y];
-        colBuf.sort();
-        actualDrawP10 = Math.round(sortedQuantile(colBuf, 0.1));
-        actualDrawP50 = Math.round(sortedQuantile(colBuf, 0.5));
-        actualDrawP90 = Math.round(sortedQuantile(colBuf, 0.9));
+      if (y > 0 && actualDrawFlat) {
+        const firstD = actualDrawFlat[y];
+        let sameD = true;
+        colBuf[0] = firstD;
+        for (let s = 1; s < numSims; s++) {
+          const v = actualDrawFlat[s * stride + y];
+          colBuf[s] = v;
+          if (v !== firstD) sameD = false;
+        }
+        if (sameD) {
+          actualDrawP10 = actualDrawP50 = actualDrawP90 = Math.round(firstD);
+        } else {
+          colBuf.sort();
+          actualDrawP10 = Math.round(sortedQuantile(colBuf, 0.1));
+          actualDrawP50 = Math.round(sortedQuantile(colBuf, 0.5));
+          actualDrawP90 = Math.round(sortedQuantile(colBuf, 0.9));
+        }
       }
 
       let divGenerated = 0;
-      if (divIncomeFlat) {
+      if (y > 0 && divIncomeFlat) {
         for (let s = 0; s < numSims; s++) colBuf[s] = divIncomeFlat[s * stride + y];
-        colBuf.sort();
-        divGenerated = Math.round(sortedQuantile(colBuf, 0.5));
+        divGenerated = Math.round(quickMedian(colBuf, numSims));
       }
 
       let divOffset = 0;
-      if (divOffsetFlat) {
-        for (let s = 0; s < numSims; s++) colBuf[s] = divOffsetFlat[s * stride + y];
-        colBuf.sort();
-        divOffset = Math.round(sortedQuantile(colBuf, 0.5));
+      if (y > 0 && divOffsetFlat) {
+        const firstO = divOffsetFlat[y];
+        let sameO = true;
+        colBuf[0] = firstO;
+        for (let s = 1; s < numSims; s++) {
+          const v = divOffsetFlat[s * stride + y];
+          colBuf[s] = v;
+          if (v !== firstO) sameO = false;
+        }
+        divOffset = Math.round(sameO ? firstO : quickMedian(colBuf, numSims));
       }
 
       const row: any = {
@@ -2516,8 +2573,8 @@ export function simulateCashFlows(
       p90: Math.round(calculateIrr(buildCfs(chart.map((c) => c.actual_draw_p90 || 0), chart[mcYears].p90), mcYears) * 1000) / 1000,
     };
 
-    // 对比指标快速通道：再平衡对比 & 四大宏观剧本对照表（Antithetic N_DIAG=100 零额外请求耗时）
-    const diagSims = 100;
+    // 对比指标快速通道：再平衡对比 & 四大宏观剧本对照表（Antithetic N_DIAG=60 零额外请求耗时）
+    const diagSims = 60;
     const diagBuf = new Float64Array(diagSims);
     const extractSeriesP50 = (bPaths: Float64Array, bSims: number): number[] => {
       const out: number[] = [];

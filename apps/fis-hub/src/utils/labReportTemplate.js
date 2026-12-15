@@ -282,7 +282,7 @@ export function buildStructuredLabReport({
   );
 
   const riskAndStressCommentary =
-    `基于 2,000 条多资产 Cholesky + 均值回归阻塞模拟路径，组合年化波动率为 ${((targetPf.volatility || 0) * 100).toFixed(1)}%，年度收盘口径中性回撤 -${annualDdP50Pct}%，而更贴近实盘感受的盘中峰值回撤预算约 -${intraP50Pct}%（极端 10% 逆风边界 -${intraP10Pct}%）。` +
+    `基于 1,000 条对偶降方差多资产 Cholesky + 均值回归阻塞模拟路径，组合年化波动率为 ${((targetPf.volatility || 0) * 100).toFixed(1)}%，年度收盘口径中性回撤 -${annualDdP50Pct}%，而更贴近实盘感受的盘中峰值回撤预算约 -${intraP50Pct}%（极端 10% 逆风边界 -${intraP10Pct}%）。` +
     (worstHist ? `历史危机回放中，「${worstHist.label || worstHist.id}」区间最大回撤为 ${worstHist.max_drawdown_pct}%。` : '') +
     rpRiskNote;
 

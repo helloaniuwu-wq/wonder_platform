@@ -650,7 +650,7 @@ export function buildDeterministicReportNarrative(ctx: NormalizedReportContext):
     : "";
 
   const risk_and_stress_commentary =
-    `在 2,000 次多资产 Cholesky + 均值回归阻塞前瞻模拟中，组合年化波动率为 ${ctx.volatilityPct}%，年度收盘口径中性回撤约 ${ctx.ddP50Pct}%，布朗桥校准后的盘中峰值最大回撤预算为 ${ctx.intradayDdP50Pct}%（约合期初本金 ${fmtMoney(ctx.intradayDdAmount, ctx.ccySym)}），极端 10% 逆风情景（P10）下盘中回撤边界为 ${ctx.intradayDdP10Pct}%。` +
+    `在 1,000 次多资产 Cholesky 对偶降方差 + 均值回归阻塞前瞻模拟中，组合年化波动率为 ${ctx.volatilityPct}%，年度收盘口径中性回撤约 ${ctx.ddP50Pct}%，布朗桥校准后的盘中峰值最大回撤预算为 ${ctx.intradayDdP50Pct}%（约合期初本金 ${fmtMoney(ctx.intradayDdAmount, ctx.ccySym)}），极端 10% 逆风情景（P10）下盘中回撤边界为 ${ctx.intradayDdP10Pct}%。` +
     (ctx.rebalanceComparison && ctx.rebalanceComparison.gain > 0
       ? ` 纪律化年度再平衡相比被动买入死拿，预计在 ${ctx.years} 年期额外增厚中位净值 ${fmtMoney(ctx.rebalanceComparison.gain, ctx.ccySym)}（年化约 +${ctx.rebalanceComparison.irrBps} bps）。`
       : "") +
@@ -1076,7 +1076,7 @@ export async function generateWealthReportDocx(rawPayload: any, env: Env): Promi
     // Chapter 02: KPI & Monte Carlo Overview
     makeSectionTitle("02", "组合核心风险收益与蒙特卡洛前瞻总览"),
     makeBodyParagraph(
-      `方法论说明：本系统采用「几何布朗运动（GBM）+ Cholesky 跨资产相关性分解」进行 2,000 次前瞻蒙特卡洛随机路径推演，克服了传统固定收益率复利忽略“市场先跌后涨序列风险”的局限，用于客观检验方案在极端市场与现金流提领冲击下的韧性。`
+      `方法论说明：本系统采用「多资产 Cholesky 相关性分解 + 对偶降方差抽样与均值回归阻尼」进行 1,000 次前瞻蒙特卡洛随机路径推演，克服了传统固定收益率复利忽略“市场先跌后涨序列风险”的局限，用于客观检验方案在极端市场与现金流提领冲击下的韧性。`
     ),
     new Table({
       width: { size: 100, type: WidthType.PERCENTAGE },
@@ -1093,7 +1093,7 @@ export async function generateWealthReportDocx(rawPayload: any, env: Env): Promi
             makeCell(ctx.hasWithdrawal ? "全程足额支付率" : "方案长期稳健运行率", { bold: true, fill: IVORY }),
             makeCell(`${reportPercent(ctx.hasWithdrawal ? ctx.paymentRatePct : ctx.solvencyRatePct)}`, { bold: true, color: FOREST, fill: IVORY, align: AlignmentType.RIGHT }),
             makeCell(
-              `在 2,000 条模拟路径中，全 ${ctx.years} 年周期内${ctx.hasWithdrawal ? "计划提款均足额支付" : "各年末账户余额均大于零"}的路径比例`,
+              `在对偶降方差模拟路径中，全 ${ctx.years} 年周期内${ctx.hasWithdrawal ? "计划提款均足额支付" : "各年末账户余额均大于零"}的路径比例`,
               { fill: IVORY }
             ),
           ],
