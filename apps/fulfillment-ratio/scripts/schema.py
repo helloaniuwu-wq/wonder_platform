@@ -39,7 +39,22 @@ NO_DATA_TOKENS = {
     "没有保单终结": "no_terminated_policy",
     "沒有保單": "no_policy",
     "没有保单": "no_policy",
+    "没有分红": "not_applicable",
+    "沒有分紅": "not_applicable",
+    "closedtosales": "discontinued",
+    "notyetlaunched": "not_launched",
 }
+
+NO_DATA_TOKENS_NORM = {
+    re.sub(r"\s+", "", k).lower(): v for k, v in NO_DATA_TOKENS.items()
+}
+
+_NO_DATA_SUBSTRINGS = (
+    "尚未有保单达至第一个保单周年日",
+    "产品尚未达至第一个保单周年日",
+    "尚未有保單達至第一個保單週年日",
+    "產品尚未達至第一個保單週年日",
+)
 
 # ── 比率解析 ──────────────────────────────────────────────────────
 _RATIO_RE = re.compile(r"^>?\s*(\d{1,4}(?:\.\d+)?)\s*%$")
@@ -57,14 +72,19 @@ def parse_ratio(raw: str) -> dict:
     """
     s = (raw or "").strip()
     s = re.sub(r"\s+", "", s)
-    # 脚注标记：保诚用「N/A(1)」「不適用(2)」带脚注编号，先剥掉再匹配
-    s = re.sub(r"[(（]\d+[)）]$", "", s)
+    # 脚注标记：保诚用「N/A(1)」「不適用(2)」、汇丰用「不适用 (备注1.3)」带脚注编号，先剥掉再匹配
+    s = re.sub(r"[(（](?:\d+|备注[\d.]+|備註[\d.]+)[)）]$", "", s)
     # 上标数字：友邦用「已停售¹」
     s = re.sub(r"[¹²³⁴⁰-₟]+$", "", s)
 
-    if s in NO_DATA_TOKENS:
+    s_norm = s.lower()
+    if s in NO_DATA_TOKENS or s_norm in NO_DATA_TOKENS_NORM:
+        reason = NO_DATA_TOKENS.get(s) or NO_DATA_TOKENS_NORM[s_norm]
         return {"kind": "no_data", "ratio_pct": None,
-                "no_data_reason": NO_DATA_TOKENS[s], "suspicious": False}
+                "no_data_reason": reason, "suspicious": False}
+    if any(sub in s for sub in _NO_DATA_SUBSTRINGS):
+        return {"kind": "no_data", "ratio_pct": None,
+                "no_data_reason": "not_applicable", "suspicious": False}
     if s == "":
         return {"kind": "no_data", "ratio_pct": None,
                 "no_data_reason": "blank", "suspicious": False}

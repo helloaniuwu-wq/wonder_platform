@@ -1,5 +1,5 @@
 {
- "generated_at": "2026-10-19T09:18:09",
+ "generated_at": "2026-12-20T20:11:45",
  "latest_reporting_year": 2025,
  "totals": {
   "companies": 12,
@@ -13,7 +13,7 @@
    "short_zh": "友邦",
    "channel": "reparse",
    "source_url": "https://www.aia.com.hk/zh-cn/products/further-product-information/participating-products/fulfillment-ratio",
-   "fetch_date": "2026-09-05"
+   "fetch_date": "2026-12-20"
   },
   "AXA": {
    "short_zh": "安盛",
@@ -8300,7 +8300,7 @@
   },
   {
    "insurer_code": "AIA",
-   "product": "「有投必保」储蓄寿险计划",
+   "product": "「有投必保」储蓄保险计划",
    "metric": "FR",
    "product_type": "savings",
    "stats": {
@@ -8490,7 +8490,7 @@
   },
   {
    "insurer_code": "AIA",
-   "product": "「简易特级高息保储蓄计划」",
+   "product": "简易特级高息储蓄保险计划",
    "metric": "FR",
    "product_type": "savings",
    "stats": {
@@ -8552,7 +8552,7 @@
   },
   {
    "insurer_code": "AIA",
-   "product": "「年金宝」入息计划",
+   "product": "「年金宝」入息保险计划",
    "metric": "FR",
    "product_type": "annuity",
    "stats": {
@@ -8650,7 +8650,7 @@
   },
   {
    "insurer_code": "AIA",
-   "product": "「有投必保」储蓄寿险计划",
+   "product": "「有投必保」储蓄保险计划",
    "metric": "TCVR",
    "product_type": "savings",
    "stats": {
@@ -8683,7 +8683,7 @@
   },
   {
    "insurer_code": "AIA",
-   "product": "「年金宝」入息计划",
+   "product": "「年金宝」入息保险计划",
    "metric": "TCVR",
    "product_type": "annuity",
    "stats": {
@@ -8716,7 +8716,7 @@
   },
   {
    "insurer_code": "AIA",
-   "product": "「简易特级高息保储蓄计划」",
+   "product": "简易特级高息储蓄保险计划",
    "metric": "TCVR",
    "product_type": "savings",
    "stats": {
@@ -10573,7 +10573,7 @@
   },
   {
    "insurer_code": "AIA",
-   "product": "「乐怡人生」保障计划",
+   "product": "「乐怡人生」保险计划",
    "metric": "TCVR",
    "product_type": "wholelife",
    "stats": {
@@ -10598,7 +10598,7 @@
   },
   {
    "insurer_code": "AIA",
-   "product": "「乐怡人生」保障计划(周年红利)",
+   "product": "「乐怡人生」保险计划(周年红利)",
    "metric": "TCVR",
    "product_type": "wholelife",
    "stats": {
@@ -11114,7 +11114,7 @@
   },
   {
    "insurer_code": "AIA",
-   "product": "「乐怡人生」保障计划",
+   "product": "「乐怡人生」保险计划",
    "metric": "FR",
    "product_type": "wholelife",
    "stats": {
@@ -11138,7 +11138,7 @@
   },
   {
    "insurer_code": "AIA",
-   "product": "「乐怡人生」保障计划(周年红利)",
+   "product": "「乐怡人生」保险计划(周年红利)",
    "metric": "FR",
    "product_type": "wholelife",
    "stats": {

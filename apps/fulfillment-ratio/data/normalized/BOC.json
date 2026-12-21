@@ -4,7 +4,7 @@
  "channel": "reparse",
  "source_url": "https://www.boclife.com.hk/sc/support/financial-information/dividend-fulfillment-ratios.html",
  "fetch_date": "2026-09-05",
- "generated_at": "2026-09-05T17:31:50",
+ "generated_at": "2026-12-20T20:10:07",
  "stats": {
   "sources": {
    "main": {
@@ -6347,10 +6347,10 @@
    "policy_year": 2,
    "policy_year_label": "2(2023)",
    "raw_value": "产品尚未达至第一个保单周年日，所以未有数字显示。",
-   "kind": "unparsed",
+   "kind": "no_data",
    "ratio_pct": null,
-   "no_data_reason": null,
-   "suspicious": true,
+   "no_data_reason": "not_applicable",
+   "suspicious": false,
    "source_url": "https://www.boclife.com.hk/sc/support/financial-information/dividend-fulfillment-ratios.html",
    "fetch_date": "2026-09-05"
   },
@@ -6391,10 +6391,10 @@
    "policy_year": 2,
    "policy_year_label": "2(2023)",
    "raw_value": "产品尚未达至第一个保单周年日，所以未有数字显示。",
-   "kind": "unparsed",
+   "kind": "no_data",
    "ratio_pct": null,
-   "no_data_reason": null,
-   "suspicious": true,
+   "no_data_reason": "not_applicable",
+   "suspicious": false,
    "source_url": "https://www.boclife.com.hk/sc/support/financial-information/dividend-fulfillment-ratios.html",
    "fetch_date": "2026-09-05"
   },
@@ -6435,10 +6435,10 @@
    "policy_year": 2,
    "policy_year_label": "2(2023)",
    "raw_value": "产品尚未达至第一个保单周年日，所以未有数字显示。",
-   "kind": "unparsed",
+   "kind": "no_data",
    "ratio_pct": null,
-   "no_data_reason": null,
-   "suspicious": true,
+   "no_data_reason": "not_applicable",
+   "suspicious": false,
    "source_url": "https://www.boclife.com.hk/sc/support/financial-information/dividend-fulfillment-ratios.html",
    "fetch_date": "2026-09-05"
   },

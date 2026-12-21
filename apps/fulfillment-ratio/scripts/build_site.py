@@ -31,9 +31,26 @@ COLORS = {"AIA": "#D31145", "PRU": "#BA7517", "AXA": "#534AB7",
 FALLBACK_COLORS = ["#185FA5", "#993C1D", "#3B6D11", "#854F0B", "#0F6E56", "#993556"]
 
 CSS = """
+:root{
+ --bg-paper:#f7f6f3;
+ --bg-cream:#fdfcf9;
+ --bg-surface:#ffffff;
+ --ink:#1c1c1a;
+ --ink-muted:#5f5e5a;
+ --ink-soft:#8a8880;
+ --border:#e4e2dc;
+ --border-strong:#dcd7ca;
+ --accent-burgundy:#A32D2D;
+ --accent-pine:#0F6E56;
+ --accent-amber:#BA7517;
+ --accent-slate:#185FA5;
+ --font-serif:"Songti SC","STSong","Noto Serif SC","Source Han Serif SC",Georgia,serif;
+ --font-sans:"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+ --font-mono:"JetBrains Mono","SFMono-Regular",Menlo,Monaco,Consolas,monospace;
+}
 *{box-sizing:border-box}
-body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
- color:#1c1c1a;background:#f7f6f3;line-height:1.7;-webkit-font-smoothing:antialiased}
+body{margin:0;font-family:var(--font-sans);
+ color:var(--ink);background:var(--bg-paper);line-height:1.7;-webkit-font-smoothing:antialiased}
 .wrap{max-width:1120px;margin:0 auto;padding:0 24px}
 header{background:#fff;border-bottom:1px solid #e4e2dc;padding:34px 0 26px}
 h1{font-size:26px;font-weight:600;margin:0 0 8px;letter-spacing:-.01em}
@@ -135,7 +152,7 @@ CSS_EXTRA = """
 /* 什么是分红实现率 核心概念与数据切片模块 */
 .concept-box{background:#fff;border:1.5px solid #dcd7ca;border-radius:12px;padding:24px;margin:20px 0 28px;box-shadow:0 2px 8px rgba(0,0,0,.03)}
 .formula-box{background:#f4f7fb;border-left:4px solid #185fa5;border-radius:0 8px 8px 0;padding:16px 20px;margin:16px 0 20px;font-size:13.5px;color:#222;line-height:1.7}
-.formula-math{font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;background:#e9f0f8;padding:4px 10px;border-radius:4px;font-weight:700;color:#185fa5;display:inline-block;margin-bottom:6px}
+.formula-math{font-family:var(--font-mono);background:#e9f0f8;padding:4px 10px;border-radius:4px;font-weight:700;color:#185fa5;display:inline-block;margin-bottom:6px}
 .concept-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin:16px 0 22px}
 .concept-card{background:#fdfcf9;border:1px solid #e8e4da;border-radius:10px;padding:18px 20px}
 .concept-card h4{margin:0 0 10px;font-size:14.5px;font-weight:700;color:#1c1c1a;display:flex;align-items:center;gap:6px}
@@ -246,6 +263,83 @@ CSS_EXTRA = """
 .faq-a strong{color:#1a1915}
 .faq-sub-point{background:#fff;border-left:3px solid #185fa5;padding:10px 14px;border-radius:0 6px 6px 0;margin:10px 0;font-size:12.5px;color:#444;border-top:1px solid #f0ede6;border-right:1px solid #f0ede6;border-bottom:1px solid #f0ede6}
 .faq-tip{background:#f6ffed;border:1px solid #b7eb8f;padding:10px 14px;border-radius:6px;margin-top:12px;font-size:12.5px;color:#274916;line-height:1.55}
+
+/* 瑞士私行编辑级专题组件（利率周期 × 红利机制 × 实证专刊） */
+.editorial-section-head{display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap;border-bottom:2px solid var(--ink);padding-bottom:14px;margin-bottom:22px}
+.editorial-kicker{font-family:var(--font-mono);font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--accent-burgundy);font-weight:700;margin-bottom:6px}
+.editorial-title{font-family:var(--font-serif);font-size:24px;font-weight:700;color:var(--ink);margin:0;letter-spacing:.01em;line-height:1.3}
+.editorial-meta{font-family:var(--font-mono);font-size:11.5px;color:var(--ink-muted);background:var(--bg-cream);border:1px solid var(--border-strong);padding:4px 10px;border-radius:4px;white-space:nowrap}
+.ledger-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:16px;margin:18px 0 26px}
+.ledger-card{background:var(--bg-surface);border:1px solid var(--border-strong);border-top:3px solid var(--ink);padding:18px 20px;border-radius:2px;box-shadow:0 2px 10px rgba(28,28,26,.03)}
+.ledger-card.pine{border-top-color:var(--accent-pine)}
+.ledger-card.amber{border-top-color:var(--accent-amber)}
+.ledger-card.slate{border-top-color:var(--accent-slate)}
+.ledger-card.burgundy{border-top-color:var(--accent-burgundy)}
+.ledger-num{font-family:var(--font-serif);font-size:28px;font-weight:700;color:var(--ink-soft);line-height:1;margin-bottom:8px;letter-spacing:-.02em}
+.ledger-card h4{margin:0 0 8px;font-size:14.5px;font-weight:700;color:var(--ink)}
+.ledger-card p{margin:0 0 8px;font-size:12.8px;color:#4a4944;line-height:1.65}
+.ledger-card p:last-child{margin-bottom:0}
+.ledger-stat{display:inline-flex;align-items:baseline;gap:6px;background:var(--bg-paper);border:1px solid var(--border);padding:4px 9px;border-radius:3px;font-family:var(--font-mono);font-size:11.5px;color:var(--ink);margin-top:4px}
+.ledger-stat strong{color:var(--accent-pine);font-size:12.5px}
+.era-timeline{display:grid;grid-template-columns:1fr;gap:0;border:1px solid var(--border-strong);background:var(--bg-surface);margin:18px 0 26px;border-radius:4px;overflow:hidden}
+.era-row{display:grid;grid-template-columns:210px 1fr 1.25fr;border-bottom:1px solid var(--border);align-items:stretch}
+.era-row:last-child{border-bottom:none}
+.era-period{background:var(--bg-cream);padding:18px 20px;border-right:1px solid var(--border);display:flex;flex-direction:column;justify-content:center}
+.era-years{font-family:var(--font-serif);font-size:22px;font-weight:700;color:var(--ink);line-height:1.15;letter-spacing:-.01em}
+.era-tag{font-size:12px;color:var(--accent-burgundy);font-weight:600;margin-top:5px}
+.era-rate{display:inline-block;margin-top:8px;font-family:var(--font-mono);font-size:11px;padding:2px 7px;background:#fff;border:1px solid var(--border-strong);color:var(--ink-muted);border-radius:3px;width:fit-content}
+.era-macro,.era-mech{padding:16px 20px;font-size:13px;line-height:1.65;color:#3d3c38}
+.era-macro{border-right:1px dashed var(--border)}
+.era-col-label{font-family:var(--font-mono);font-size:10.5px;letter-spacing:.08em;text-transform:uppercase;color:var(--ink-soft);margin-bottom:5px;display:block}
+.mirror-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:18px;margin:18px 0 22px}
+.mirror-card{background:var(--bg-surface);border:1px solid var(--border-strong);border-radius:4px;padding:20px 22px;position:relative}
+.mirror-card.uk{border-left:4px solid var(--accent-burgundy)}
+.mirror-card.us{border-left:4px solid var(--accent-pine)}
+.mirror-title{font-family:var(--font-serif);font-size:17px;font-weight:700;margin:0 0 8px;color:var(--ink)}
+.mirror-kv{display:grid;grid-template-columns:110px 1fr;gap:6px 12px;font-size:12.8px;margin-top:10px;border-top:1px solid var(--border);padding-top:10px}
+.mirror-k{color:var(--ink-soft);font-weight:600}
+.mirror-v{color:var(--ink)}
+.chart-panel{background:var(--bg-surface);border:1px solid var(--border-strong);border-radius:4px;padding:18px 20px;margin:18px 0 24px}
+.chart-panel-head{display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;margin-bottom:10px}
+.chart-panel-title{font-size:14.5px;font-weight:700;color:var(--ink);margin:0}
+.chart-panel-sub{font-family:var(--font-mono);font-size:11px;color:var(--ink-soft)}
+.internal-shell{background:linear-gradient(180deg,#f9f7f2 0%,#f5f3ec 100%);border-top:3px solid var(--accent-burgundy);border-bottom:3px solid var(--accent-burgundy)}
+.audit-stamp{display:inline-flex;align-items:center;gap:6px;background:var(--accent-burgundy);color:#fff;font-family:var(--font-mono);font-size:11px;font-weight:700;padding:3px 9px;border-radius:2px;letter-spacing:.06em}
+.verdict-pill{display:inline-block;padding:2px 7px;border-radius:3px;font-size:11px;font-weight:700;white-space:nowrap}
+.verdict-pill.ok{background:#E1F5EE;color:#0F6E56;border:1px solid #b5e3d4}
+.verdict-pill.fix{background:#FAEEDA;color:#854F0B;border:1px solid #f0dfa8}
+.verdict-pill.major{background:#FCEBEB;color:#A32D2D;border:1px solid #f0d1d1}
+.stair-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin:14px 0 18px}
+.stair-card{background:var(--bg-surface);border:1px solid var(--border-strong);border-radius:4px;padding:15px 16px}
+.stair-label{font-size:12px;color:var(--ink-muted);margin-bottom:4px;font-weight:600}
+.stair-val{font-family:var(--font-serif);font-size:30px;font-weight:700;color:var(--accent-pine);line-height:1.1}
+.stair-bar-bg{height:8px;background:#eceae4;border-radius:2px;margin:9px 0 8px;overflow:hidden}
+.stair-bar-fill{height:100%;background:linear-gradient(90deg,#0F6E56,#1D9E75)}
+.stair-note{font-size:12px;color:#555;line-height:1.55}
+.phase-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin:14px 0 18px}
+.phase-card{background:var(--bg-surface);border:1px solid var(--border-strong);border-top:3px solid var(--accent-slate);padding:16px 18px;border-radius:2px}
+.phase-card.neg{border-top-color:var(--accent-burgundy);background:#fffcfa}
+.phase-card.pos{border-top-color:var(--accent-pine);background:#fafffc}
+.phase-yr{font-family:var(--font-mono);font-size:12px;font-weight:700;color:var(--ink-muted)}
+.phase-name{font-size:14.5px;font-weight:700;color:var(--ink);margin:4px 0 8px}
+.phase-card p{margin:0;font-size:12.6px;color:#444;line-height:1.6}
+.sop-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(310px,1fr));gap:18px;margin-top:16px}
+.sop-box{background:var(--bg-surface);border:1px solid var(--border-strong);border-radius:4px;padding:18px 20px}
+.sop-box h4{font-family:var(--font-serif);font-size:16px;margin:0 0 12px;color:var(--ink);border-bottom:1px solid var(--border);padding-bottom:8px}
+.sop-step{display:flex;gap:10px;margin-bottom:12px;align-items:flex-start}
+.sop-step:last-child{margin-bottom:0}
+.sop-idx{width:22px;height:22px;border-radius:50%;background:var(--ink);color:#fff;font-family:var(--font-mono);font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;flex-shrink:0;margin-top:2px}
+.sop-body{font-size:12.8px;color:#3d3c38;line-height:1.6}
+.sop-body code{font-family:var(--font-mono);background:var(--bg-paper);padding:1px 5px;border-radius:3px;font-size:11.8px;color:var(--accent-slate);border:1px solid var(--border)}
+.chk-list{list-style:none;padding:0;margin:0}
+.chk-list li{padding:8px 0 8px 22px;position:relative;border-bottom:1px dashed var(--border);font-size:12.8px;color:#3d3c38;line-height:1.6}
+.chk-list li:last-child{border-bottom:none}
+.chk-list li::before{content:"□";position:absolute;left:0;top:8px;font-family:var(--font-mono);color:var(--accent-burgundy);font-weight:700}
+@media(max-width:780px){
+ .era-row{grid-template-columns:1fr}
+ .era-period{border-right:none;border-bottom:1px solid var(--border)}
+ .era-macro{border-right:none;border-bottom:1px dashed var(--border)}
+}
 """
 
 
@@ -400,18 +494,18 @@ def line_chart(series_items, unit="%", ref=100, height=290):
 
 
 COMPANY_BADGES = {
-    "AIA": {"text": "平均 7.4年 · 10年+样本占31% (全港最深)", "style": "background:#e8f4fd;color:#185fa5;border:1px solid #b8daff;"},
-    "AXA": {"text": "平均 4.6年 · 10年+仅5% (新单为主)", "style": "background:#fff7e6;color:#d46b08;border:1px solid #ffd591;"},
-    "YF": {"text": "平均 5.2年 · 样本极少(仅58点)", "style": "background:#fff7e6;color:#d46b08;border:1px solid #ffd591;"},
-    "CTF": {"text": "平均 6.3年 · 传统防御险偏多", "style": "background:#f6ffed;color:#389e0d;border:1px solid #b7eb8f;"},
+    "AIA": {"text": "平均 7.4年 · 10年+占30.7% (长久期标杆)", "style": "background:#e8f4fd;color:#185fa5;border:1px solid #b8daff;"},
+    "PRU": {"text": "平均 7.7年 · 10年+占31.5%", "style": "background:#fff1f0;color:#cf1322;border:1px solid #ffa39e;"},
     "BOC": {"text": "平均 7.1年 · 未披露TCVR", "style": "background:#fff1f0;color:#cf1322;border:1px solid #ffa39e;"},
+    "CLO": {"text": "平均 6.8年 · 52.5%跌破80%", "style": "background:#fff1f0;color:#cf1322;border:1px solid #ffa39e;"},
+    "FWD": {"text": "平均 6.6年 · 10年+占25.7%", "style": "background:#f9f9f9;color:#555;border:1px solid #ddd;"},
+    "CTF": {"text": "平均 6.3年 · 传统防御险偏多", "style": "background:#f6ffed;color:#389e0d;border:1px solid #b7eb8f;"},
     "SUN": {"text": "平均 6.0年 · 样本量仅140点", "style": "background:#f9f9f9;color:#555;border:1px solid #ddd;"},
-    "MANU": {"text": "平均 5.5年 · 10年+占13%", "style": "background:#f9f9f9;color:#555;border:1px solid #ddd;"},
-    "PRU": {"text": "平均 6.8年 · 10年+占20%", "style": "background:#fff1f0;color:#cf1322;border:1px solid #ffa39e;"},
-    "FWD": {"text": "平均 5.9年 · 10年+占16%", "style": "background:#f9f9f9;color:#555;border:1px solid #ddd;"},
-    "HANG": {"text": "平均 6.2年 · 未披露TCVR", "style": "background:#fff1f0;color:#cf1322;border:1px solid #ffa39e;"},
-    "HSBC": {"text": "平均 7.0年 · 未披露TCVR", "style": "background:#fff1f0;color:#cf1322;border:1px solid #ffa39e;"},
-    "CLO": {"text": "平均 5.8年 · 52.5%跌破80%", "style": "background:#fff1f0;color:#cf1322;border:1px solid #ffa39e;"},
+    "HANG": {"text": "平均 5.7年 · 未披露TCVR", "style": "background:#fff1f0;color:#cf1322;border:1px solid #ffa39e;"},
+    "MANU": {"text": "平均 5.6年 · 10年+占10.0%", "style": "background:#f9f9f9;color:#555;border:1px solid #ddd;"},
+    "HSBC": {"text": "平均 5.5年 · 未披露TCVR", "style": "background:#fff1f0;color:#cf1322;border:1px solid #ffa39e;"},
+    "YF": {"text": "平均 5.2年 · 样本极少(仅58点)", "style": "background:#fff7e6;color:#d46b08;border:1px solid #ffd591;"},
+    "AXA": {"text": "平均 4.6年 · 10年+仅5.3% (新单为主)", "style": "background:#fff7e6;color:#d46b08;border:1px solid #ffd591;"},
 }
 
 
@@ -442,16 +536,24 @@ def build(stats: dict, skin_key: str) -> str:
 
     # ── nav ──
     a("<nav><div class='wrap'>")
-    for anchor, label in [("concept", "📘 什么是分红实现率？"),
-                          ("guide", "💡 投资决策三大底层规律"),
-                          ("aia-focus", "🏆 标杆险企旗舰验证 (AIA)"),
-                          ("coh", "📈 长期跨周期大考"),
-                          ("prod", "全量产品检索"),
-                          ("ov", "全市场总览"),
-                          ("benchmark", "⚖️ 险企表象数据深度透视"),
-                          ("faq", "❓ 深度问答 (Q&A)"),
-                          ("pt", "分产品类型"),
-                          ("method", "口径与来源")]:
+    nav_items = [
+        ("concept", "📘 什么是分红实现率？"),
+        ("guide", "💡 投资决策三大底层规律"),
+        ("aia-focus", "🏆 标杆险企旗舰验证 (AIA)"),
+        ("macro-cycle", "🏛️ 利率周期与红利机制"),
+    ]
+    if not sk["forbid_rank"]:
+        nav_items.append(("internal-special", "🔬 投研复盘·趸交融资·SOP"))
+    nav_items += [
+        ("coh", "📈 长期跨周期大考"),
+        ("prod", "全量产品检索"),
+        ("ov", "全市场总览"),
+        ("benchmark", "⚖️ 险企表象数据深度透视"),
+        ("faq", "❓ 深度问答 (Q&A)"),
+        ("pt", "分产品类型"),
+        ("method", "口径与来源"),
+    ]
+    for anchor, label in nav_items:
         a(f"<a href='#{anchor}'>{label}</a>")
     a("</div></nav>")
 
@@ -510,9 +612,9 @@ def build(stats: dict, skin_key: str) -> str:
     a("</div>")
     a("<div class='concept-card'>")
     a("<h4>📑 选具体产品：匹配个人资金的时间规划与风险偏好</h4>")
-    a("<p><strong>• 养老退休与现金流规划：</strong>优先选择<b>美式分红产品</b>（现金红利），实现率平缓抗跌（常年 95%~100%），每年红利可提取，现金流极具确定性。</p>")
+    a("<p><strong>• 养老退休与现金流规划：</strong>优先选择<b>美式分红产品</b>（现金红利），每年宣布即落袋锁定，凭借高比例固收底仓与前中期保证现价护城河，<b>总现金价值比率（TCVR）常年稳守 96%~100%</b>（老一代产品单项周年红利 FR 受低息周期约束多在 80%~90% 区间，新一代简爱 3/5 则实现 FR 与 TCVR 双 100%）。</p>")
     a("<p><strong>• 家族传承与财富高复利累积：</strong>优先选择<b>英式分红旗舰</b>（复归红利 + 终期分红），底层配置高比例全球股票权益，短期虽随市场波动，但长期复合收益天花板高，后期爆发力极强。</p>")
-    a("<div class='guide-takeaway t2'>🎯 选产品要点：退休取钱选美式（95%~100%稳如泰山）；传承增值选英式（博取长线高爆发）。</div>")
+    a("<div class='guide-takeaway t2'>🎯 选产品要点：退休取钱选美式（总现价 96%~100% 稳守底线）；传承增值选英式（博取长线高爆发）。</div>")
     a("</div>")
     a("</div>")
 
@@ -652,7 +754,7 @@ def build(stats: dict, skin_key: str) -> str:
     a("<div class='guide-card'>")
     a("<span class='guide-tag t2'>机制二 · 分红结构</span>")
     a("<h3>美式分红 vs 英式分红：读懂波动背后的投资逻辑</h3>")
-    a("<p><strong>• 美式分红（周年红利 AD + 终期红利 TD）：</strong>红利每年宣布即落袋为安（可提取或积存生息），不可回撤。投资策略稳健防御，实现率曲线平缓抗跌，常年稳定在 95%~100%。</p>")
+    a("<p><strong>• 美式分红（周年红利 AD + 终期红利 TD）：</strong>红利每年宣布即落袋为安（可提取或积存生息），不可回撤。投资策略偏重投资级固收债券（一般占 60%~75%+），凭借前中期高保证现价护城河，<b>总现金价值比率（TCVR）常年稳守 96%~100%</b>（全市场老一代周年红利单项 FR 中位数约 92%，友邦老批次 AD 约 80%~88%，高息期迭代的新旗舰简爱 3/5 则实现 FR 与 TCVR 双 100%）。</p>")
     a("<p><strong>• 英式分红（复归红利 RB + 终期分红 TB）：</strong>复归红利面值公布后获保证并滚入保额，官方实现率按其现金价值折现核算。底层配置高达 75% 全球股票权益，短期的市况合理波动是英式分红长线博取超额复利的客观属性。</p>")
     a("<div class='guide-takeaway t2'>🎯 一句话选型：养老退休提取优先美式（波动极小）；代际增值优先英式（长线博取超额复利）！</div>")
     a("</div>")
@@ -678,31 +780,38 @@ def build(stats: dict, skin_key: str) -> str:
     a("</div>")
     a("<p class='lead' style='margin-bottom:14px'>以全港历史披露跨度最长、样本最深厚的标杆险企友邦为例，检验其在「底线安全防线（TCVR）」与「财富进取复利（FR）」上的综合兑现表现：</p>")
     
-    # 双保险数据看板
+    # 双保险数据看板（动态读取 stats.json 对齐官方底层样本）
+    aia_tcvr_stat = stats.get("overall_by_company_metric", {}).get("AIA", {}).get("TCVR", {})
+    aia_tcvr_n = aia_tcvr_stat.get("n", 328)
+    aia_tcvr_med = aia_tcvr_stat.get("median", 100.0)
+    aia_tcvr_ge90 = aia_tcvr_stat.get("ge90", 99.4)
     a("<div class='dual-pillar-grid'>")
     a("<div class='pillar-card def'>"
       "<div class='pillar-label'>🛡️ 资产安全防线 · 总现金价值比率 (TCVR)</div>"
-      "<div class='pillar-val-box'><span class='pillar-val'>100.0%</span><span class='pillar-sub'>全口径中位数（322 款次大盘样本）</span></div>"
-      "<p class='pillar-desc'><b>99% 达标优秀率</b>（≥90%）· <b>0% 暴雷率</b>（&lt;70%为零）。保证价值坚实兜底，无论外部环境如何变幻，资产底线安如磐石。</p>"
+      f"<div class='pillar-val-box'><span class='pillar-val'>{aia_tcvr_med:.1f}%</span><span class='pillar-sub'>全口径中位数（{aia_tcvr_n} 款次大盘样本）</span></div>"
+      f"<p class='pillar-desc'><b>{aia_tcvr_ge90:.1f}% 达标优秀率</b>（≥90%）· <b>0% 暴雷率</b>（&lt;70%为零）。保证价值坚实兜底，无论外部环境如何变幻，资产底线安如磐石。</p>"
       "</div>")
     a("<div class='pillar-card grow'>"
       "<div class='pillar-label'>🚀 财富进取复利 · 分红实现率 (FR)</div>"
       "<div class='pillar-val-box'><span class='pillar-val'>100% ~ 162%</span><span class='pillar-sub'>当家旗舰与长线爆发区间</span></div>"
-      "<p class='pillar-desc'><b>盈御 / 简爱系列连续 100%</b> 满分达成 · <b>充裕未来终期分红最高 162%</b>。配置高达 75% 全球权益资产，畅享世界级复利红利。</p>"
+      "<p class='pillar-desc'><b>盈御 / 简爱 3·5 代连续 100%</b> 满分达成 · <b>充裕未来终期/复归最高 162%</b>（全系列 1/2/3/盈尚 TCVR 91%~105%）。配置高比例全球权益资产，畅享长周期复利红利。</p>"
       "</div>")
     a("</div>")
 
-    a("<div class='table-responsive'><table><thead><tr><th>产品名称</th><th>产品类型</th><th>分红机制</th><th>披露年期</th><th class='num'>平均实现率(FR)</th><th class='num'>最新实现率(FR)</th><th class='num'>总现价比率(TCVR)</th><th>兑现点评</th></tr></thead><tbody>")
+    a("<div class='table-responsive'><table><thead><tr><th>产品名称</th><th>产品类型</th><th>分红机制</th><th>披露年期</th><th class='num'>FR中位(均)</th><th class='num'>FR全区间</th><th class='num'>总现价比率(TCVR)</th><th>兑现点评</th></tr></thead><tbody>")
     
     spotlight_items = [
-        ("「盈御多元货币计划」系列 (1/2/3代)", "储蓄人寿", "英式分红 (复归红利 + 终期分红)", "第 3~4 年", "100.0%", "100%", "100%", "新一代多元货币王牌，复归红利与终期分红均 100% 完美达成"),
-        ("「简爱•延续」储蓄系列 (3/5代)", "储蓄 / 终身", "美式分红 (周年红利 + 终期红利)", "第 2~5 年", "100.0%", "100%", "100%", "美式稳健储蓄旗舰，周年红利与终期红利全线 100% 达成"),
-        ("「充裕未来」系列 (1/2/3代及盈尚)", "储蓄人寿", "英式分红 (复归红利 + 终期分红)", "第 4~8 年+", "91.5%", "81%~162%", "94%~100%", "经典英式分红长跑王牌，终期分红最高达162%，展现长线高权益资产的爆发力"),
-        ("「年金宝」入息计划", "年金计划", "美式分红 (周年红利)", "第 7~11 年+", "85.0%", "77%~111%", "98%~100%", "跨越十年的经典退休年金，经历多次经济大周期，周年红利持续派发稳定现金流"),
-        ("「活出精彩」/ 人民币入息保险计划", "年金计划", "美式分红 (周年红利 + 终期红利)", "第 1~11 年+", "98.5%", "98%~100%", "100%", "跨越 10 年以上超长周期，退休现金流兑现极其稳健"),
-        ("「加裕智倍保」系列 (2/3代/首护挚宝)", "重疾保障", "终期分红 (重疾保障)", "第 5~7 年", "105.0%", "105%", "100%", "重疾王牌旗舰，终期分红实现率超额 105% 达成，保障更安心"),
-        ("「资优教育储蓄计划」", "储蓄人寿", "美式分红 (周年红利 + 终期红利)", "第 8~11 年+", "122.0%", "97%~169%", "100%~105%", "长达 11+ 年老保单验证，终期红利达 169%，长周期复利惊人"),
-        ("「才隽之选」终身寿险计划", "终身寿险", "美式分红 (周年红利 + 终期红利)", "第 4~11 年+", "120.5%", "112%~125%", "100%~102%", "长周期持续超额兑现（112%~125%），穿越多次经济牛熊"),
+        ("「盈御多元货币计划」系列 (1/2/3代)", "储蓄人寿", "英式分红 (复归红利 + 终期分红)", "第 1~4 年", "100.0%", "100%", "100%", "新一代多元货币王牌，复归红利与终期分红均 100% 满分达成"),
+        ("「简爱•延续」储蓄系列 (3/5代)", "储蓄 / 终身", "美式分红 (周年红利 + 终期红利)", "第 1~6 年", "100.0%", "100%", "100%", "新一代美式旗舰，优化早期斜率并享高息建仓红利，全线 100% 达成"),
+        ("「简爱•延续」保障计划2", "终身寿险", "美式分红 (周年红利 + 终期红利)", "第 5~11 年+", "88.0% (87.7%)", "83%~95%", "96%~99%", "跨周期老一代美式样本，周年红利稳守 83%~86%，高保证现价托底 TCVR"),
+        ("「充裕未来」系列 (1/2/3代及盈尚)", "储蓄人寿", "英式分红 (复归红利 + 终期分红)", "第 1~10 年", "95.0% (100.7%)", "78%~162%", "91%~105%", "经典英式长跑王牌，盈尚连续 5 年 100%，2/3 代最新批次最高达 105%"),
+        ("「爱无忧长享」系列 (2/3/5代)", "储蓄 / 终身", "美式分红 (周年红利 + 终期红利)", "第 1~11 年+", "83.0% (85.2%)", "75%~100%", "95%~100%", "5 代覆盖 2019–2024 连续 6 个生效批次 TCVR 100%，2/3 代老单稳守 95%~99%"),
+        ("「裕满人生」保险计划2", "终身寿险", "美式分红 (周年红利 + 终期红利)", "第 1~11 年+", "100.0% (95.7%)", "81%~129%", "99%~100%", "跨度 11 年+维持极低偏离度，2020–2024 批次连续 100%"),
+        ("「年金宝」入息保险计划", "年金计划", "美式分红 (周年红利)", "第 1~11 年+", "85.0% (91.5%)", "77%~111%", "94%~101%", "跨越十年的经典退休年金，TCVR 中位 99%，持续派发稳定现金流"),
+        ("「活出精彩」/ 人民币入息保险计划", "年金计划", "美式分红 (周年红利 + 终期红利)", "第 1~11 年+", "100.0% (98.4%)", "94%~100%", "99%~100%", "跨越 10 年以上超长周期，退休现金流兑现极其稳健"),
+        ("「加裕智倍保」系列 (2/3代/首护挚宝)", "重疾保障", "终期分红 (重疾保障)", "第 3~8 年", "105.0%", "105%", "100%~102%", "定价修正后连续小幅超额达成（注：初代「加裕智倍保」TCVR 为 91%）"),
+        ("「资优教育储蓄计划」", "储蓄人寿", "美式分红 (周年红利 + 终期红利)", "第 8~11 年+", "99.0% (122.0%)", "97%~169%", "100%", "长达 11+ 年老保单验证，终期红利最高达 169%，TCVR 全批次稳守 100%"),
+        ("「才隽之选」终身寿险计划", "终身寿险", "美式分红 (周年红利 + 终期红利)", "第 4~11 年+", "123.0% (120.5%)", "112%~125%", "100%~102%", "长周期持续超额兑现（112%~125%），TCVR 稳守 100%~102%"),
     ]
     for p_name, p_type, p_mech, p_yrs, p_avg, p_latest, p_tcvr, p_comment in spotlight_items:
         a(f"<tr><td><b>{p_name}</b></td><td>{p_type}</td><td><span class='chip'>{p_mech}</span></td>"
@@ -712,6 +821,279 @@ def build(stats: dict, skin_key: str) -> str:
     a("</tbody></table></div>")
     a("</div>")
     a("</div></section>")
+
+    # ── 新增专题 1：2015–2025 宏观利率周期与红利分配机制（client + internal 双版共享）──
+    a("<section id='macro-cycle' style='background:#f9f8f4;'><div class='wrap'>")
+    a("<div class='editorial-section-head'>")
+    a("<div>"
+      "<div class='editorial-kicker'>Editorial Monograph · 2015–2025</div>"
+      "<h2 class='editorial-title'>宏观利率周期与红利分配机制专题</h2>"
+      "</div>")
+    a(f"<span class='editorial-meta'>GL16 披露口径 · {yr} 报告年度基准</span>")
+    a("</div>")
+    a("<p class='lead'>分红保单并非脱离宏观市场的固定收益凭证，其历年实际派发轨迹本质上是<b>「产品定价时的历史精算假设」</b>与<b>「保费建仓后真实资本市场回报」</b>在分红平滑机制下的动态映射。阅读历史实现率前，需先完成以下三项口径校准与周期定位。</p>")
+
+    # 1. GN16 三大统计口径校准账本
+    a("<h3 style='margin-top:8px;font-size:15.5px;font-family:var(--font-serif);'>一、 GN16 三大统计口径校准账本</h3>")
+    a("<div class='ledger-grid'>")
+    a("<div class='ledger-card slate'>"
+      "<div class='ledger-num'>01</div>"
+      "<h4>报告年度与自然年的时间错位</h4>"
+      "<p>按香港保监局《指引十六》（GN16 / GL16）规范，保险公司通常在每年年中公布上一报告年度的统计结果。例如 <b>2026 年发布</b>的数据对应 <b>2025 报告年度</b>，2025 年发布的对应 2024 报告年度。</p>"
+      "<span class='ledger-stat'>2019 年生效保单 → 第 4 / 5 / 6 保单年度</span>"
+      "</div>")
+    a("<div class='ledger-card pine'>"
+      "<div class='ledger-num'>02</div>"
+      "<h4>TCVR 与单项 FR 的缓冲垫关系</h4>"
+      "<p>单项分红实现率（FR）仅衡量非保证红利本身；<b>总现金价值比率（TCVR）</b>将保证现金价值 + 实际红利合并除以预期总额。由于前中期保证现价占比较高，即便单项 FR 阶段性回落至 80%~90%，TCVR 仍常稳守高位。</p>"
+      "<span class='ledger-stat'>8年+老单实证：FR中位 82% vs 友邦TCVR <strong>98%</strong></span>"
+      "</div>")
+    a("<div class='ledger-card amber'>"
+      "<div class='ledger-num'>03</div>"
+      "<h4>全缴费期合并披露的结构盲区</h4>"
+      "<p>官方披露通常按「产品系列 + 投保生效年份」合并统计，未将<b>整付（一次缴清）</b>、<b>5 年缴</b>、<b>10 年缴</b>单独拆分。不同缴费期在保证现价权重与资金建仓时间窗口上存在客观差异，检视具体保单时需结合保单周年通知书还原。</p>"
+      "<span class='ledger-stat'>同一产品系列 · 不同缴费期权重不同</span>"
+      "</div>")
+    a("</div>")
+
+    # 2. 2015–2025 宏观利率与底层资产四阶段传导矩阵
+    a("<h3 style='margin-top:24px;font-size:15.5px;font-family:var(--font-serif);'>二、 2015–2025 宏观利率与底层资产四阶段传导矩阵</h3>")
+    a("<div class='era-timeline'>")
+    eras = [
+        ("2015–2019", "温和低息 · 换代前夜", "10Y 美债 1.5%–3.0%",
+         "美联储经历缓慢加息后于 2019 年小幅降息，长端利率在中性偏低区间震荡；全球权益市场整体稳步上行。",
+         "2013–2018 年定型的老一代产品精算演示假设相对乐观；2019 年一次性建仓资金锁定的美债底仓票息处于中性偏低水平。"),
+        ("2020–2021", "零利率冲击 · 斜率迭代", "10Y 美债曾跌破 1.0%",
+         "疫情触发美联储紧急降至零利率，长端美债收益率创历史低位；全球风险资产在宽松流动性推动下大幅反弹。",
+         "<b>固收端承压</b>：新增及续期保费配置高评级债券的到期收益率低于早期定价假设，周年现金红利票息池受限。<b>产品端迭代</b>：行业顺势推出新一代多元货币与储蓄计划，主动放缓早期分红演示斜率。"),
+        ("2022–2023", "激进加息 · Vintage 分化", "基准 5.25%–5.50% / 美债 4%–5%",
+         "美联储快速拉升基准利率创数十年新高；2022 年股债罕见双杀，2023 年起美股及科技成长板块强劲复苏。",
+         "<b>存量与增量分化</b>：早期低息期建仓的长久期债券出现账面浮亏，约束老产品终期红利超额补贴空间；但仍在缴费期内的期缴保单续期保费得以在 4%–5% 高息区建仓，拉升固收底仓再投资收益率。"),
+        ("2024–2025", "高息平台转向降息通道", "高票息维持 · 步入降息",
+         "美债维持高票息现金流贡献并逐步进入降息周期，全球主要权益市场延续强势表现。",
+         "<b>权益弹性释放</b>：高权益仓位的英式分红及多元货币产品受股市带动，终期分红实现率普遍达标甚至超额达成。<b>固收回归均衡</b>：老批次美式分红产品逐步减少终期补贴，总现价比率平滑回归真实收益区间。"),
+    ]
+    for yrs_lbl, tag_lbl, rate_lbl, macro_txt, mech_txt in eras:
+        a("<div class='era-row'>"
+          f"<div class='era-period'><div class='era-years'>{yrs_lbl}</div>"
+          f"<div class='era-tag'>{tag_lbl}</div><span class='era-rate'>{rate_lbl}</span></div>"
+          f"<div class='era-macro'><span class='era-col-label'>宏观利率与市场环境</span>{macro_txt}</div>"
+          f"<div class='era-mech'><span class='era-col-label'>固收 / 权益分红池传导机制</span>{mech_txt}</div>"
+          "</div>")
+    a("</div>")
+
+    # 3. 英式高权益 vs 美式高固收跨周期镜像对照 + 内联 SVG 分位数条形图
+    a("<h3 style='margin-top:24px;font-size:15.5px;font-family:var(--font-serif);'>三、 英式高权益 vs 美式高固收：跨周期镜像对照与分布实证</h3>")
+    a("<div class='mirror-grid'>")
+    a("<div class='mirror-card uk'>"
+      "<div class='mirror-title'>英式分红（保额分红）· 高权益弹性引擎</div>"
+      "<p style='margin:0;font-size:12.6px;color:#555;'>代表系列：「盈御多元货币」、「充裕未来」</p>"
+      "<div class='mirror-kv'>"
+      "<span class='mirror-k'>底层资产配比</span><span class='mirror-v'>长周期权益及另类资产目标占比通常可达 <b>50%–70%</b></span>"
+      "<span class='mirror-k'>核心驱动科目</span><span class='mirror-v'>复归红利（RB）+ <b>终期分红（TB，弹性核心）</b></span>"
+      "<span class='mirror-k'>上行周期特征</span><span class='mirror-v'>股市上行期终期分红具备超额爆发力，可推动 TCVR 达 100%–105%</span>"
+      "<span class='mirror-k'>下行周期特征</span><span class='mirror-v'>股市深度回调年份终期分红波动显著高于美式分红，适合长线持有</span>"
+      "</div></div>")
+    a("<div class='mirror-card us'>"
+      "<div class='mirror-title'>美式分红（现金分红）· 高固收稳定器</div>"
+      "<p style='margin:0;font-size:12.6px;color:#555;'>代表系列：「简爱·延续」、「爱无忧长享」、「裕满人生」</p>"
+      "<div class='mirror-kv'>"
+      "<span class='mirror-k'>底层资产配比</span><span class='mirror-v'>以投资级固收债券为主，通常占比 <b>60%–75%+</b></span>"
+      "<span class='mirror-k'>核心驱动科目</span><span class='mirror-v'>周年红利（AD，落袋计息）+ 前中期高保证现金价值护城河</span>"
+      "<span class='mirror-k'>上行周期特征</span><span class='mirror-v'>权益仓位轻，牛市中通常不出现终期红利大幅超预期的爆发</span>"
+      "<span class='mirror-k'>下行周期特征</span><span class='mirror-v'>即便历经激进加息周期，总现金价值（TCVR）仍稳守 96%–100% 区间</span>"
+      "</div></div>")
+    a("</div>")
+
+    # 内联 SVG：友邦 2025 报告年度四类科目（AD/RB/TB/TCVR）分位数分布盒须条形图
+    a("<div class='chart-panel'>")
+    a("<div class='chart-panel-head'>"
+      "<h4 class='chart-panel-title'>友邦香港 2025 报告年度各红利科目实证分位数区间（P25 · 中位数 · P75 · 极值范围）</h4>"
+      "<span class='chart-panel-sub'>数据来源：AIA 官方 2025 报告年度全量 JSON（n = 725 有效点）</span>"
+      "</div>")
+    q_svg = [
+        "<svg class='chart' viewBox='0 0 920 210' role='img' aria-label='友邦各红利科目分位数区间图'>",
+        # Grid 60..170
+        "".join(
+            f"<line x1='{170 + (v-55)/(175-55)*710:.1f}' y1='18' x2='{170 + (v-55)/(175-55)*710:.1f}' y2='168' stroke='#ebe8e0' stroke-width='1'/>"
+            f"<text x='{170 + (v-55)/(175-55)*710:.1f}' y='188' font-size='11' fill='#7a7872' text-anchor='middle'>{v}%</text>"
+            for v in [60, 80, 100, 120, 140, 160]
+        ),
+        # 100% reference line
+        f"<line x1='{170 + (100-55)/(175-55)*710:.1f}' y1='12' x2='{170 + (100-55)/(175-55)*710:.1f}' y2='170' stroke='#A32D2D' stroke-width='1.3' stroke-dasharray='4 3' opacity='.8'/>",
+    ]
+    q_rows = [
+        ("周年红利 AD (n=240)", 61, 78, 88, 100, 140, "#0F6E56"),
+        ("复归红利 RB (n=31)", 78, 82, 85, 100, 162, "#BA7517"),
+        ("终期红利/分红 (n=126)", 62, 89, 100, 100, 169, "#A32D2D"),
+        ("总现价比率 TCVR (n=328)", 89, 98, 100, 100, 107, "#185FA5"),
+    ]
+    for i, (lbl, vmin, p25, med, p75, vmax, col) in enumerate(q_rows):
+        yc = 38 + i * 36
+        def _qx(val): return 170 + (val - 55) / (175 - 55) * 710
+        q_svg.append(f"<text x='158' y='{yc+4}' font-size='12.5' fill='#1c1c1a' text-anchor='end' font-weight='600'>{lbl}</text>")
+        # Whisker
+        q_svg.append(f"<line x1='{_qx(vmin):.1f}' y1='{yc}' x2='{_qx(vmax):.1f}' y2='{yc}' stroke='{col}' stroke-width='1.5' opacity='.45'/>")
+        q_svg.append(f"<line x1='{_qx(vmin):.1f}' y1='{yc-5}' x2='{_qx(vmin):.1f}' y2='{yc+5}' stroke='{col}' stroke-width='1.5' opacity='.6'/>")
+        q_svg.append(f"<line x1='{_qx(vmax):.1f}' y1='{yc-5}' x2='{_qx(vmax):.1f}' y2='{yc+5}' stroke='{col}' stroke-width='1.5' opacity='.6'/>")
+        # IQR box
+        bw = max(4, _qx(p75) - _qx(p25))
+        q_svg.append(f"<rect x='{_qx(p25):.1f}' y='{yc-9}' width='{bw:.1f}' height='18' rx='2' fill='{col}' opacity='.28' stroke='{col}' stroke-width='1.2'/>")
+        # Median marker
+        q_svg.append(f"<circle cx='{_qx(med):.1f}' cy='{yc}' r='5' fill='{col}' stroke='#fff' stroke-width='1.5'/>")
+        q_svg.append(f"<text x='{_qx(vmax)+8:.1f}' y='{yc+4}' font-size='11' fill='#555'>中位 {med}% ({vmin}–{vmax}%)</text>")
+    q_svg.append("</svg>")
+    a("".join(q_svg))
+    a("<p style='font-size:12px;color:#666;margin:4px 0 0;'>图示说明：细线为全区间极值（Min–Max），色块为四分位区间（P25–P75），圆点为中位数。可见剥离保证现价后，周年红利（AD）与复归红利（RB）中位数集中在 85%–88%，终期红利/分红弹性显著更高（最高达 169%），叠加保证现价后的 TCVR 全线收敛并稳守在 98%–100% 窄幅区间。</p>")
+    a("</div>")
+    a("</div></section>")
+
+    # ── 新增专题 2：内部投研实证专刊（严格仅在 internal 精算研究版渲染！）──
+    if not sk["forbid_rank"]:
+        a("<section id='internal-special' class='internal-shell'><div class='wrap'>")
+        a("<div class='editorial-section-head'>")
+        a("<div>"
+          "<div class='editorial-kicker'>Internal Research Dossier · 仅限内部精算研究版</div>"
+          "<h2 class='editorial-title'>双年度平滑轨迹复盘、趸交利差沙盘与实务检视 SOP</h2>"
+          "</div>")
+        a("<span class='audit-stamp'>INTERNAL ONLY · 含实证纠偏与杠杆复盘</span>")
+        a("</div>")
+        a("<p class='lead'>本专刊整合 <b>Agent_Bridge 历史档案</b> 与 <b>Wonder Platform 底层全量数据（12 家 18,636 点 + 友邦 2024/2025 双报告年度官方 JSON）</b>，逐项实证核验核心投研论断，修正原稿批次串行与口径混淆偏差，并沉淀高净值客户保单检视 SOP。</p>")
+
+        # 1. 底层全量数据实证核验结论卡
+        a("<h3 style='margin-top:8px;font-size:15.5px;font-family:var(--font-serif);'>一、 底层全量数据实证核验结论表（2026-12-20 审计）</h3>")
+        a("<div class='table-responsive'><table><thead><tr>"
+          "<th>核验主题</th><th>核心检验口径与数据范围</th><th>全量底层数据实证结果</th><th>结论判定</th>"
+          "</tr></thead><tbody>"
+          "<tr><td><b>年期效应（低基数幻觉）</b></td><td>全市场 12 家 2025 报告年度 FR（n=3,016）</td>"
+          "<td>1–3年新单 ≥100% 占 <b>92.7%</b>（中位 100%） → 4–7年 <b>50.1%</b> → 8–10年+骤降至 <b>20.4%</b>（中位 82.0%）；友邦 8–10年+ TCVR 中位稳守 <b>98.0%</b>（≥90% 占 98.6%）</td>"
+          "<td><span class='verdict-pill ok'>完全证实</span></td></tr>"
+          "<tr><td><b>简爱·延续 2 跨期平滑轨迹</b></td><td>友邦 2024→2025 双报告年度官方 JSON</td>"
+          "<td>AD 两年持平 <b>83%–86%</b>（2019 批次 84%→84%）；TD 从 <b>101%–104%</b> 超额补贴收敛至 <b>90%–95%</b>（2019 批次 101%→90%）；TCVR 由 99%–100% 微调至 <b>96%–99%</b></td>"
+          "<td><span class='verdict-pill ok'>完全证实</span></td></tr>"
+          "<tr><td><b>充裕未来 3 终期跃升批次</b></td><td>原稿写“2019批次 104%→115%”</td>"
+          "<td>双年度 JSON 实测：<b>大幅跃升发生在 2020 疫情低点建仓批次</b>（TB <b>104%→134%</b>，TCVR <b>100%→105%</b>）；2019 批次 TB 实为 127%→115%（TCVR 105%→100%）</td>"
+          "<td><span class='verdict-pill fix'>批次纠偏</span></td></tr>"
+          "<tr><td><b>≥10年老单区间与产品微差</b></td><td>友邦 ≥10 保单年度 TCVR（n=73）</td>"
+          "<td>中位数确为 <b>96.0%</b>（P25–P75 <b>95%–99%</b>，含早期重疾全区间 <b>89%–101%</b>）；充裕未来 2（2016）实为 <b>96%</b>（特级 97%，非 95%）；爱无忧 5 已覆盖 <b>2019–2024 连续 6 批次 100%</b></td>"
+          "<td><span class='verdict-pill fix'>数值校准</span></td></tr>"
+          "<tr><td><b>美式分红 FR vs TCVR &amp; 徽章</b></td><td>12 家 FR/TCVR 全库交叉核对</td>"
+          "<td>美式 <code>annual</code> FR 全市场中位 92.0%、友邦 88.0%（稳守 96%–100% 的是 <b>TCVR</b>）；保诚 FR 平均持有 <b>7.7年 / 31.5%</b> 与友邦 <b>7.4年 / 30.7%</b> 同处第一梯队，但友邦 FR 中位领先 19pct</td>"
+          "<td><span class='verdict-pill major'>口径修正</span></td></tr>"
+          "</tbody></table></div>")
+
+        # 2. 2024→2025 双年度官方 JSON 平滑轨迹拆解 + 内联 SVG 对比图
+        a("<h3 style='margin-top:24px;font-size:15.5px;font-family:var(--font-serif);'>二、 2024→2025 双报告年度官方 JSON 平滑轨迹复盘</h3>")
+        a("<div class='chart-panel'>")
+        a("<div class='chart-panel-head'>"
+          "<h4 class='chart-panel-title'>终期红利 / 终期分红双年度斜率对比：美式老单「补贴收敛」vs 英式低位批次「弹性爆发」</h4>"
+          "<span class='chart-panel-sub'>左：简爱·延续 2 终期红利 (TD)｜右：充裕未来 3 终期分红 (TB) · 虚线=2024报告年度 / 实柱=2025报告年度</span>"
+          "</div>")
+        dual_svg = [
+            "<svg class='chart' viewBox='0 0 920 235' role='img' aria-label='双年度终期红利对比图'>",
+            # Left panel title
+            "<text x='235' y='20' font-size='12.5' font-weight='700' fill='#1c1c1a' text-anchor='middle'>简爱·延续 2（美式高固收 · TD 补贴收敛）</text>",
+            # Right panel title
+            "<text x='695' y='20' font-size='12.5' font-weight='700' fill='#1c1c1a' text-anchor='middle'>充裕未来 3（英式高权益 · TB Vintage 分化）</text>",
+            # Divider
+            "<line x1='465' y1='14' x2='465' y2='200' stroke='#dcd7ca' stroke-width='1' stroke-dasharray='3 3'/>",
+        ]
+        # Grid Y: 70% to 150% -> y 180 down to 36
+        def _dy(val): return 180 - (val - 70) / (150 - 70) * 140
+        for gv in [80, 100, 120, 140]:
+            yy = _dy(gv)
+            stroke = "#A32D2D" if gv == 100 else "#ebe8e0"
+            dash = "stroke-dasharray='4 3'" if gv == 100 else ""
+            dual_svg.append(f"<line x1='48' y1='{yy:.1f}' x2='445' y2='{yy:.1f}' stroke='{stroke}' stroke-width='1' {dash} opacity='.75'/>")
+            dual_svg.append(f"<line x1='505' y1='{yy:.1f}' x2='890' y2='{yy:.1f}' stroke='{stroke}' stroke-width='1' {dash} opacity='.75'/>")
+            dual_svg.append(f"<text x='42' y='{yy+4:.1f}' font-size='10.5' fill='#7a7872' text-anchor='end'>{gv}%</text>")
+            dual_svg.append(f"<text x='499' y='{yy+4:.1f}' font-size='10.5' fill='#7a7872' text-anchor='end'>{gv}%</text>")
+        # Left bars: Simply Love Encore 2 TD (2015-2019)
+        sle2 = [("2015", 104, 90), ("2016", 103, 91), ("2017", 101, 91), ("2018", 103, 95), ("2019", 101, 90)]
+        for i, (yr_b, v24, v25) in enumerate(sle2):
+            bx = 78 + i * 72
+            dual_svg.append(f"<rect x='{bx}' y='{_dy(v24):.1f}' width='22' height='{180-_dy(v24):.1f}' fill='#c7d6e6' rx='2'/>")
+            dual_svg.append(f"<rect x='{bx+25}' y='{_dy(v25):.1f}' width='22' height='{180-_dy(v25):.1f}' fill='#0F6E56' rx='2'/>")
+            dual_svg.append(f"<text x='{bx+11}' y='{_dy(v24)-4:.1f}' font-size='9.5' fill='#5f6d7a' text-anchor='middle'>{v24}</text>")
+            dual_svg.append(f"<text x='{bx+36}' y='{_dy(v25)-4:.1f}' font-size='9.5' font-weight='700' fill='#0F6E56' text-anchor='middle'>{v25}</text>")
+            dual_svg.append(f"<text x='{bx+23}' y='198' font-size='11' fill='#3d3c38' text-anchor='middle'>{yr_b}批</text>")
+        # Right bars: Bonus Power 3 TB (2018-2020)
+        bp3 = [("2018", 118, 96, "#A32D2D"), ("2019", 127, 115, "#A32D2D"), ("2020 ★", 104, 134, "#BA7517")]
+        for i, (yr_b, v24, v25, c25) in enumerate(bp3):
+            bx = 548 + i * 114
+            dual_svg.append(f"<rect x='{bx}' y='{_dy(v24):.1f}' width='32' height='{180-_dy(v24):.1f}' fill='#ead4d4' rx='2'/>")
+            dual_svg.append(f"<rect x='{bx+36}' y='{_dy(v25):.1f}' width='32' height='{180-_dy(v25):.1f}' fill='{c25}' rx='2'/>")
+            dual_svg.append(f"<text x='{bx+16}' y='{_dy(v24)-4:.1f}' font-size='10' fill='#7a5c5c' text-anchor='middle'>{v24}</text>")
+            dual_svg.append(f"<text x='{bx+52}' y='{_dy(v25)-4:.1f}' font-size='10.5' font-weight='700' fill='{c25}' text-anchor='middle'>{v25}</text>")
+            dual_svg.append(f"<text x='{bx+34}' y='198' font-size='11' font-weight='600' fill='#3d3c38' text-anchor='middle'>{yr_b}批</text>")
+        # Legend strip
+        dual_svg.append("<rect x='255' y='214' width='12' height='10' fill='#c7d6e6' rx='1'/><text x='272' y='223' font-size='10.5' fill='#555'>2024 报告年度</text>")
+        dual_svg.append("<rect x='375' y='214' width='12' height='10' fill='#0F6E56' rx='1'/><text x='392' y='223' font-size='10.5' fill='#555'>2025 报告年度 (TD)</text>")
+        dual_svg.append("<rect x='525' y='214' width='12' height='10' fill='#A32D2D' rx='1'/><text x='542' y='223' font-size='10.5' fill='#555'>2025 报告年度 (TB)</text>")
+        dual_svg.append("<rect x='665' y='214' width='12' height='10' fill='#BA7517' rx='1'/><text x='682' y='223' font-size='10.5' fill='#555'>2020 低点建仓跃升 (+30pct)</text>")
+        dual_svg.append("</svg>")
+        a("".join(dual_svg))
+        a("<div class='note-box info' style='margin:10px 0 0;font-size:12.6px;'>"
+          "<p><b>解读要点</b>：① <b>简爱·延续 2</b> 的周年红利（AD）两年纹丝不动稳守 <code>83%–86%</code>，TCVR 从 <code>99%–100%</code> 微调至 <code>96%–99%</code>，本质是精算团队随久期推进主动收敛终期超额补贴、回归真实票息；同期 <b>简爱·延续 3</b>（2019–2021）与 <b>简爱·延续 5</b>（2021–2024）连续两年 TCVR 全线 <code>100%</code>。</p>"
+          "<p>② <b>充裕未来 3</b> 的爆发点精准落在 <b>2020 年疫情低点建仓批次</b>（TB 由 <code>104%</code> 跃升至 <code>134%</code>，推动 TCVR 从 <code>100%</code> 升至 <code>105%</code>），充分体现权益建仓窗口（Vintage 效应）对长期终期分红的决定性影响。</p>"
+          "</div>")
+        a("</div>")
+
+        # 3. 缴费结构（整付趸交 vs 期缴）与保费融资跨周期利差沙盘
+        a("<h3 style='margin-top:24px;font-size:15.5px;font-family:var(--font-serif);'>三、 缴费结构（整付趸交 vs 期缴）与保费融资跨周期利差复盘</h3>")
+        a("<p style='font-size:13px;color:#4a4944;margin:0 0 12px;'>针对高净值客户常选的 <b>整付保费（Single Premium / 趸交）</b> 结构，需重点评估首日保证底垫、红利派发节点重构与 <b>Single Vintage（一次性建仓）</b> 对长期 IRR 上限的权衡（以下基于标准费率参数）：</p>")
+        a("<div class='stair-grid'>")
+        for s_lbl, s_val, s_pct, s_note in [
+            ("简爱·延续 2（趸交首日保证现价）", "~69%", 69, "第 10 年保证回本（预期约第 5 年）；自第 1 个周年日起派发周年红利。"),
+            ("简爱·延续 3（趸交首日保证现价）", "~75%", 75, "第 10 年保证回本；周年红利推迟至<b>第 11 年</b>，改由<b>第 5 年</b>起派发终期红利，前 10 年规避低息票息拖累。"),
+            ("简爱·延续 5（纯趸交首日保证现价）", "~80%", 80, "第 7 年保证回本（预期约第 5 年）；高保证权重使总现价达成度紧贴上限。"),
+            ("第 6–7 年趸交底垫 &amp; IRR 权衡", "88%–93%", 90, "2019 趸交单第 6–7 年保证现价已达总保费 88%–93%，实际达成度约 98%–100%；但刚性固收约束使其长期预期 IRR（4.6%–4.8%）较同款 5 年缴低约 <b>0.4%–0.5%</b>。"),
+        ]:
+            a("<div class='stair-card'>"
+              f"<div class='stair-label'>{s_lbl}</div>"
+              f"<div class='stair-val'>{s_val}</div>"
+              f"<div class='stair-bar-bg'><div class='stair-bar-fill' style='width:{s_pct}%'></div></div>"
+              f"<div class='stair-note'>{s_note}</div></div>")
+        a("</div>")
+
+        a("<div class='phase-grid'>")
+        a("<div class='phase-card pos'>"
+          "<div class='phase-yr'>2019 – 2021</div>"
+          "<div class='phase-name'>正利差蜜月期（保费融资高峰）</div>"
+          "<p>HIBOR / LIBOR 处于低位，银行保费融资综合成本约 <b>2% 出头</b>，显著低于保单预期内生回报率，杠杆放大利差效应突出。</p>"
+          "</div>")
+        a("<div class='phase-card neg'>"
+          "<div class='phase-yr'>2022 – 2024</div>"
+          "<div class='phase-name'>加息倒挂承压期（Negative Carry）</div>"
+          "<p>美元及港元借贷成本一度攀升至 <b>5%–6%</b>，高于保单前中期单年现价增幅，出现阶段性负利差，高杠杆且流动性储备不足的持有人面临补息或退保压力。</p>"
+          "</div>")
+        a("<div class='phase-card'>"
+          "<div class='phase-yr'>2025 – 2026</div>"
+          "<div class='phase-name'>回本后降息修复期</div>"
+          "<p>坚持持有至第 6–7 年的 2019 趸交单总现价已跨过回本线（约达总保费 <b>108%–113%</b>），单年环比内生增长抬升至 <b>4.0%–4.5%</b>；叠加降息通道借贷成本回落，逐步贴近或重新跑赢融资成本。</p>"
+          "</div>")
+        a("</div>")
+
+        # 4. 团队实务应用 SOP
+        a("<h3 style='margin-top:24px;font-size:15.5px;font-family:var(--font-serif);'>四、 团队实务应用：存量保单检视与年度档案维护 SOP</h3>")
+        a("<div class='sop-grid'>")
+        a("<div class='sop-box'>"
+          "<h4>存量客户保单检视三步法</h4>"
+          "<div class='sop-step'><div class='sop-idx'>1</div><div class='sop-body'><b>核对精确代数与缴费方式</b><br>调阅保单首页确认英文全称（如 <code>Simply Love Encore 2</code> 或 <code>3</code>）及缴费期（<code>Single</code> / <code>5-Pay</code> / <code>10-Pay</code>），严禁混用不同代数的分红结构。</div></div>"
+          "<div class='sop-step'><div class='sop-idx'>2</div><div class='sop-body'><b>实际总现价 vs 原始建议书绝对值对账</b><br>加总最新保单周年通知书上的 <code>保证现金价值 + 累积周年红利及利息（或复归现价）+ 终期红利现价</code>，直接对比签单建议书对应年度预期总额，用真实账户偏离度（通常仅 1%–2% 微差）消除对单项 FR 波动的误读。</div></div>"
+          "<div class='sop-step'><div class='sop-idx'>3</div><div class='sop-body'><b>阐明后续现金流与再投资底气</b><br>结合债券到期再投资机制说明：随 2022 年以来高票息美债持续置换到期低息老债，美式分红资金池底层票息率与积存红利利率正处于企稳修复通道。</div></div>"
+          "</div>")
+        a("<div class='sop-box'>"
+          "<h4>历史档案年度例行维护清单（每年 6–7 月 GN16 更新季）</h4>"
+          "<ul class='chk-list'>"
+          "<li>同步抓取并归档主力系列最新一期<b>周年/复归红利实现率</b>、<b>终期红利/分红实现率</b>与<b>总现金价值比率（TCVR）</b>三项官方原始 JSON；</li>"
+          "<li>标注当年三大宏观对照锚点：<b>10 年期美债收益率均值</b>、<b>美联储基准利率区间</b>、<b>MSCI 全球 / 标普 500 指数年度表现</b>；</li>"
+          "<li>重点追踪跨过 <b>第 5 年</b>（常见预期回本点）、<b>第 10 年</b>（保证回本及终期权重放大点）、<b>第 15 年以上</b>（长周期真实 IRR 验证点）三大里程碑批次的实现率斜率变化；</li>"
+          "<li>执行 <code>schema.py</code> 无数据异常零漏网检查与跨年度 diff 报告归档至 <code>data/reference/</code>。</li>"
+          "</ul></div>")
+        a("</div>")
+
+        a("</div></section>")
 
 
     # ── 生效年份趋势 (核心卖点) ──
@@ -895,8 +1277,8 @@ def build(stats: dict, skin_key: str) -> str:
     # 3秒穿透真相横幅
     a("<div class='key-takeaway-banner'>"
       "<span class='t-badge'>⚡ 3秒穿透真相</span>"
-      "<div><strong>为什么部分小保司达标率看似很高？因为它们披露的保单平均只有 2~4 年，且基本没有 10 年以上成熟老单！</strong>"
-      "<br>友邦披露 81 款、平均持有 7.4 年、历经多轮经济大考中位数仍达 95%，展现全港最深厚的长跑真底蕴。</div>"
+      "<div><strong>为什么部分保司达标率看似很高？因为它们披露的保单平均只有 4~5 年，且缺乏 10 年以上成熟老单！</strong>"
+      "<br>友邦（平均 7.4 年、10年+占 30.7%）与保诚（平均 7.7 年、10年+占 31.5%）同处全港长久期大考第一梯队；同等跨周期大考下，友邦 FR 中位数 95% 领先保诚（76%）达 19 个百分点，TCVR 中位数 100.0% 领先保诚（91%）9 个百分点。</div>"
       "</div>")
 
     a("<div class='table-responsive'><table class='benchmark-table'><thead><tr>"
@@ -912,18 +1294,20 @@ def build(stats: dict, skin_key: str) -> str:
       "</tr></thead><tbody>")
 
     benchmark_rows = [
-        ("友邦保险 (AIA)", "AIA", "68 款", "397 点", "7.4 年 (全港最深)", "30.7% (122点)", "95%", "80.1%", "100.0%",
-         "<b>全生命周期无保留坦诚大考</b>：完整披露 15 年跨越次贷/欧债海啸的停售老单；核心旗舰（盈御/简爱/充裕未来）历年 100%~103% 满额兑现，长跑经验全港最深厚。", True),
+        ("友邦保险 (AIA)", "AIA", "68 款", "397 点", "7.4 年 (长跑第一梯队)", "30.7% (122点)", "95%", "80.1%", "100.0%",
+         "<b>全生命周期无保留坦诚大考</b>：完整披露 15 年跨越次贷/欧债海啸的停售老单；核心旗舰（盈御/简爱3·5代/充裕未来盈尚）满额兑现，长久期梯队中 FR/TCVR 中位数显著领先。", True),
+        ("保诚保险 (PRU)", "PRU", "55 款", "441 点", "7.7 年 (长跑第一梯队)", "31.5% (139点)", "76%", "45.4%", "91.0%",
+         "<b>同属长久期大考但波动显著</b>：与友邦同处 7.4 年+最深久期梯队，但早期高预期演示叠加较弱平滑缓冲，导致 FR 中位数（76%）与 TCVR 中位数（91%）大幅落后友邦。", False),
         ("万通保险 (YF)", "YF", "20 款", "仅 58 点", "5.2 年", "仅 8.6% (5点)", "100%", "98.3%", "100.0%",
          "<b>样本极度单薄 (仅58点)</b>：数据点不足友邦的 1/6，平均每款产品不到 3 个点，高度依赖近年新单支撑，缺乏长周期与大数定律检验。", False),
-        ("安盛保险 (AXA)", "AXA", "16 款", "226 点", "4.6 年 (全港极短)", "仅 5.3% (12点)", "100%", "95.1%", "100.0%",
-         "<b>95% 处于前5年蜜月期</b>：平均年期仅 4.6 年，未经历真正长周期复利大考；老单以高保证低分红传统险为主，大量新型高预期储蓄未到披露年期。", False),
+        ("安盛保险 (AXA)", "AXA", "16 款", "226 点", "4.6 年 (全港最短)", "仅 5.3% (12点)", "100%", "95.1%", "100.0%",
+         "<b>约 95% 未满 10 年</b>：平均年期仅 4.6 年，未经历真正长周期复利大考；老单以高保证低分红传统险为主，大量新型高预期储蓄未到披露年期。", False),
         ("周大福人寿 (CTF)", "CTF", "62 款", "310 点", "6.3 年", "20.6% (64点)", "100%", "95.8%", "100.0%",
          "<b>以高保证低分红传统险为主</b>：老单多为富通时期超高保证、低非保证预期的防御型险种，较易做满；新一代高预期分红险（如匠心传承）年期尚短。", False),
         ("中银人寿 (BOC)", "BOC", "33 款", "157 点", "7.1 年", "29.3% (46点)", "92%", "94.3%", "<span style='color:#A32D2D;font-weight:bold;'>未自愿披露</span>",
          "<b>官方未自愿披露 TCVR</b>：银行系险企主打中短期稳健还本，纯分红中位数为 92%（注：保监局 GL16 仅强制披露 FR，TCVR 属于险企自愿披露项）。", False),
-        ("永明金融 (SUN)", "SUN", "34 款", "140 点", "6.0 年", "21.4% (30点)", "95%", "83.6%", "100.0%",
-         "<b>样本广度仅友邦 1/3</b>：老单平滑储备相对薄弱，跨周期老保单样本厚度明显逊于友邦。", False),
+        ("永明金融 (SUN)", "SUN", "34 款", "140 点", "6.0 年", "21.4% (30点)", "95%", "83.6%", "99.0%",
+         "<b>样本广度仅友邦 1/3</b>：跨周期老保单样本厚度明显逊于友邦，官方 2025 报告年度 TCVR 中位数为 99.0%。", False),
     ]
 
     for name, code, n_prods, n_pts, avg_yr, ge10_pct, med, ge80, tcvr_med, comment, is_aia in benchmark_rows:
@@ -1383,10 +1767,15 @@ def main():
     targets = ["internal", "client"] if a.skin == "both" else [a.skin]
     for sk in targets:
         html_str = build(stats, sk)
-        name = "index.html" if sk == "internal" else "client.html"
-        p = SITE / name
-        p.write_text(html_str, "utf-8")
-        print(f"已生成 {p.relative_to(BASE)}  ({len(html_str.encode('utf-8')):,} bytes)")
+        if sk == "client":
+            for out_path in (SITE / "client.html", SITE / "index.html"):
+                out_path.write_text(html_str, "utf-8")
+                print(f"已生成 {out_path.relative_to(BASE)}  ({len(html_str.encode('utf-8')):,} bytes)")
+        else:
+            out_path = SITE / "internal" / "index.html"
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(html_str, "utf-8")
+            print(f"已生成 {out_path.relative_to(BASE)}  ({len(html_str.encode('utf-8')):,} bytes)")
 
 
 if __name__ == "__main__":

@@ -1,0 +1,12 @@
+{
+  "insurer_code": "AIA",
+  "fetch_date": "2026-12-20",
+  "url": "https://www.aia.com.hk/zh-cn/products/further-product-information/participating-products/fulfillment-ratio",
+  "channel": "static",
+  "slug": "zh-cn-render",
+  "status": 200,
+  "bytes": 428279,
+  "elapsed_s": 2.31,
+  "note": "AIA/zh-cn-render",
+  "extra": {}
+}
