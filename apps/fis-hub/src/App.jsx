@@ -1500,10 +1500,12 @@ function App() {
         handleRebalanceExecute={handleRebalanceExecute}
         portfolioId={activeId}
         authHeaders={authHeaders}
+        quantFunds={quantFunds}
       />
       <ManageDivModal
         showManageDivModal={showManageDivModal} setShowManageDivModal={setShowManageDivModal}
         dividendHistory={dividendHistory} handleDeleteManualDividend={handleDeleteManualDividend}
+        quantFunds={quantFunds}
       />
       <CompositionModal
         showCompModal={showCompModal} setShowCompModal={setShowCompModal}
@@ -1512,6 +1514,7 @@ function App() {
         handleCompEdit={handleCompEdit} handleCompSave={handleCompSave}
         handleCompDelete={handleCompDelete} handleCompAddAsset={handleCompAddAsset}
         portfolios={portfolios} activeId={activeId}
+        quantFunds={quantFunds}
       />
       <McDocModal showMcDoc={showMcDoc} setShowMcDoc={setShowMcDoc} />
       {reportModalOpen && labData?.monte_carlo && (

@@ -18,6 +18,7 @@ import PortfolioMonitorTab from './PortfolioMonitorTab';
 import HoldingsReconcileModal from './modals/HoldingsReconcileModal';
 import PortfolioILPModal from './PortfolioILPModal';
 import { calcILPMonthlyFee, getEnrollmentBonusRate } from '../utils/ilpImpactUtils';
+import AssetCodeBadges from './AssetCodeBadges';
 
 /**
  * PortfolioView — Nordic Gallery Minimal & Responsive Multi-Screen Edition.
@@ -516,9 +517,11 @@ const PortfolioView = ({
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px' }}>
                 {driftRows.map((r) => (
                   <div key={r.isin} style={{ background: 'var(--surface-subtle)', border: '1px solid var(--border-subtle)', borderRadius: '6px', padding: '8px 12px', fontSize: '0.78rem' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontFamily: 'var(--font-mono)', marginBottom: '4px' }}>
-                      <strong style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: '150px' }} title={r.name}>{r.isin}</strong>
-                      <span style={{ color: r.needsRebalance ? 'var(--warning)' : 'var(--text-secondary)', fontWeight: 700 }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px', fontFamily: 'var(--font-mono)', marginBottom: '4px' }}>
+                      <div style={{ minWidth: 0, flex: 1 }} title={r.name}>
+                        <AssetCodeBadges code={r.isin} quantFunds={quantFunds} style={{ marginTop: 0 }} />
+                      </div>
+                      <span style={{ color: r.needsRebalance ? 'var(--warning)' : 'var(--text-secondary)', fontWeight: 700, whiteSpace: 'nowrap' }}>
                         {r.driftPct >= 0 ? '+' : ''}{r.driftPct}%
                       </span>
                     </div>
@@ -990,7 +993,7 @@ const PortfolioView = ({
                             </span>
                           )}
                           <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-                            <span className="isin-badge">{asset.isin}</span>
+                            <AssetCodeBadges code={asset.isin} catalogFund={catalogFund} isCash={isCash} />
                             {catalogFund?.has_sop_report && (
                               <span
                                 style={{
@@ -1275,7 +1278,7 @@ const PortfolioView = ({
                               ) : (
                                 <span title={asset.name} style={{ color: COLORS[i % COLORS.length], fontWeight: 700 }}>{asset.name}</span>
                               )}
-                              <span className="isin-badge">{asset.isin}</span>
+                              <AssetCodeBadges code={asset.isin} catalogFund={divCatFund} />
                             </div>
                           </td>
                           <td className="table-num">{Math.floor(asset.shares)}</td>
@@ -1386,6 +1389,7 @@ const PortfolioView = ({
         <PortfolioMonitorTab
           portfolioId={activeId}
           canEdit={canEdit}
+          quantFunds={quantFunds}
           onOpenOcrModal={() => setOcrModalOpen(true)}
           onPortfolioMutated={onPortfolioMutated}
         />

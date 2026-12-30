@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Printer, X, Layers, AlertTriangle, TrendingUp } from 'lucide-react';
 import XRayReportSection from './XRayReportSection';
+import { resolveAssetIdentifiers } from '../utils/fundIdentifiers';
 
 export default function XRayPrintReport({
   open,
@@ -10,6 +11,7 @@ export default function XRayPrintReport({
   currency = 'USD',
   currencySymbol = '$',
   totalNav = 0,
+  quantFunds = [],
   xrayData = null,
   localXRay = null,
 }) {
@@ -168,8 +170,8 @@ export default function XRayPrintReport({
             </h3>
             <table className="ips-table ips-table-compact">
               <colgroup>
-                <col style={{ width: '11%' }} />
-                <col style={{ width: '31%' }} />
+                <col style={{ width: '14%' }} />
+                <col style={{ width: '28%' }} />
                 <col style={{ width: '8%' }} />
                 <col style={{ width: '8%' }} />
                 <col style={{ width: '8%' }} />
@@ -202,9 +204,18 @@ export default function XRayPrintReport({
                   const wp = h.weight_pct ?? h.weightPct ?? 0;
                   const fp = h.fee_pct ?? h.feePct;
                   const yp = h.yield_pct ?? h.yieldPct;
+                  const ids = resolveAssetIdentifiers(h.isin || h.code, quantFunds);
+                  const mainCode = ids.primaryCode || h.code || h.isin;
                   return (
                     <tr key={h.isin}>
-                      <td className="ips-mono" style={{ fontWeight: 700 }}>{h.code || h.isin}</td>
+                      <td className="ips-mono" style={{ fontWeight: 700 }}>
+                        <div>{mainCode}</div>
+                        {ids.ilasLabel && (
+                          <div style={{ fontSize: '0.66rem', color: '#9A6F38', fontWeight: 700, marginTop: '2px' }}>
+                            {ids.ilasLabel}
+                          </div>
+                        )}
+                      </td>
                       <td>{h.name}</td>
                       <td className="ips-nowrap">{typeLbl}</td>
                       <td className="ips-mono ips-nowrap" style={{ textAlign: 'right', fontWeight: 700 }}>{Number(wp).toFixed(1)}%</td>

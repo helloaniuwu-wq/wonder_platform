@@ -25,6 +25,7 @@ import XRayReportSection from './XRayReportSection';
 import { computePortfolioXRay } from '../utils/portfolioXRay';
 import { buildRiskProfileReportContext } from '../utils/riskConstraints';
 import { buildStructuredLabReport } from '../utils/labReportTemplate';
+import AssetCodeBadges from './AssetCodeBadges';
 
 const CURRENCY_SYMBOL_MAP = {
   USD: '$',
@@ -628,7 +629,7 @@ export default function ClientBriefReport({
                   return (
                     <tr key={row.isin}>
                       <td>
-                        <span className="ips-badge">{row.isin}</span>
+                        <AssetCodeBadges code={row.isin} quantFunds={quantFunds} variant="ips" />
                       </td>
                       <td>
                         <div style={{ fontWeight: 600, color: '#18201C' }}>{displayName}</div>

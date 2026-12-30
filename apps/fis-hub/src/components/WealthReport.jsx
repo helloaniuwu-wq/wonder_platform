@@ -32,6 +32,7 @@ import XRayReportSection from './XRayReportSection';
 import { computePortfolioXRay } from '../utils/portfolioXRay';
 import { buildRiskProfileReportContext, evaluateLabAgainstConstraints } from '../utils/riskConstraints';
 import { buildStructuredLabReport } from '../utils/labReportTemplate';
+import AssetCodeBadges from './AssetCodeBadges';
 
 // ── 可编辑文本块（定义在外部，确保焦点与 DOM 稳定性）──────────────────────────
 const EditableText = ({ fieldKey, tag = 'p', style, className, children, editMode, editableFields, onBlur }) => {
@@ -1423,9 +1424,12 @@ const WealthReportContent = ({
                     return (
                     <tr key={h.isin}>
                       <td>
-                        <span className={`ips-badge ${h.sleeve.badge === 'bronze' ? 'bronze' : ''}`}>
-                          {h.isin}
-                        </span>
+                        <AssetCodeBadges
+                          code={h.isin}
+                          quantFunds={quantFunds}
+                          variant="ips"
+                          badgeClassName={h.sleeve.badge === 'bronze' ? 'bronze' : ''}
+                        />
                       </td>
                       <td>
                         <div style={{ fontWeight: 600, color: '#141413' }}>{h.name}</div>

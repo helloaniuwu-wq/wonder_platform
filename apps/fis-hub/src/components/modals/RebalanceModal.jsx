@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from 'react';
 import { TrendingUp, Calendar, ChevronRight, RefreshCw, Search } from 'lucide-react';
 import { getCurrencySymbol } from '../../utils/currency';
+import AssetCodeBadges from '../AssetCodeBadges';
 
 const r2 = (v) => (typeof v === 'number' ? parseFloat(v.toFixed(1)) : 0);
 
@@ -24,6 +25,7 @@ const RebalanceModal = ({
   handleRebalanceExecute,
   portfolioId,
   authHeaders = () => ({}),
+  quantFunds = [],
 }) => {
   const [subStep, setSubStep]         = useState('date');   // 'date' | 'loading' | 'edit'
   const [liveWeights, setLiveWeights] = useState([]);       // [{isin, name, weight_pct, ...}]
@@ -211,7 +213,9 @@ const RebalanceModal = ({
                 <tr key={isin}>
                   <td>
                     <div style={{ fontWeight: 600, fontSize: '0.88rem', color: 'var(--text-primary)' }}>{name !== isin ? name : isin}</div>
-                    <div style={{ fontSize: '0.73rem', color: 'var(--text-muted)', marginTop: 2 }}>{isin}</div>
+                    <div style={{ marginTop: 2 }}>
+                      <AssetCodeBadges code={isin} quantFunds={quantFunds} style={{ marginTop: 0 }} />
+                    </div>
                   </td>
                   <td style={{ textAlign: 'right' }}>
                     <span style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>{weight_pct}%</span>
@@ -466,7 +470,12 @@ const RebalanceModal = ({
                   <tr key={i} style={cash ? { background: 'rgba(245,158,11,0.05)', borderTop: '1px solid rgba(245,158,11,0.2)' } : {}}>
                     <td>
                       <div style={{ fontWeight: 600, color: cash ? 'var(--warning, #d97706)' : 'var(--text-primary)' }}>{t.name || t.isin}</div>
-                      <div className="isin-badge" style={cash ? { background: 'rgba(245,158,11,0.14)', color: 'var(--warning, #d97706)' } : {}}>{t.isin}</div>
+                      <AssetCodeBadges
+                        code={t.isin}
+                        quantFunds={quantFunds}
+                        isCash={cash}
+                        style={cash ? { background: 'rgba(245,158,11,0.14)', color: 'var(--warning, #d97706)' } : undefined}
+                      />
                     </td>
                     <td><span style={{ color: ac, fontWeight: 700, background: 'var(--surface-subtle)', border: '1px solid var(--border-subtle)', padding: '3px 8px', borderRadius: 5, fontSize: '0.81rem' }}>{t.action}</span></td>
                     <td style={{ color: cash ? 'var(--text-muted)' : 'var(--text-primary)', fontFamily: 'var(--font-mono)' }}>

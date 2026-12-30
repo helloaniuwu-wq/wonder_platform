@@ -1,9 +1,11 @@
 import React from 'react';
 import { Trash2 } from 'lucide-react';
+import AssetCodeBadges from '../AssetCodeBadges';
 
 const ManageDivModal = ({
   showManageDivModal, setShowManageDivModal,
   dividendHistory, handleDeleteManualDividend,
+  quantFunds = [],
 }) => {
   if (!showManageDivModal) return null;
   return (
@@ -30,7 +32,7 @@ const ManageDivModal = ({
                   <td>
                     <div style={{ display: 'flex', flexDirection: 'column' }}>
                       <span style={{ fontWeight: 600 }}>{d.name}</span>
-                      <span className="isin-badge">{d.isin}</span>
+                      <AssetCodeBadges code={d.isin} quantFunds={quantFunds} />
                     </div>
                   </td>
                   <td>

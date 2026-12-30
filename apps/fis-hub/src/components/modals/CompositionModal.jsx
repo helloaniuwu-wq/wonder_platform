@@ -1,11 +1,13 @@
 import React from 'react';
 import { Trash2 } from 'lucide-react';
+import { resolveAssetIdentifiers } from '../../utils/fundIdentifiers';
 
 const CompositionModal = ({
   showCompModal, setShowCompModal,
   compTxs, compEditing,
   compNewAsset, setCompNewAsset,
   handleCompEdit, handleCompSave, handleCompDelete, handleCompAddAsset,
+  quantFunds = [],
 }) => {
   if (!showCompModal) return null;
 
@@ -45,6 +47,13 @@ const CompositionModal = ({
                 const edits = compEditing[tx.id] || {};
                 const isEdited = Object.keys(edits).length > 0;
                 const txType = edits.type !== undefined ? edits.type : tx.type;
+                const txIsinVal = edits.isin !== undefined ? edits.isin : tx.isin;
+                const txIds = resolveAssetIdentifiers(txIsinVal, quantFunds);
+                const showIsinHint = Boolean(
+                  txIds.ilasCode &&
+                  String(txIsinVal || '').trim().toUpperCase() === txIds.ilasCode &&
+                  txIds.primaryCode
+                );
                 return (
                   <tr key={tx.id}>
                     <td>
@@ -80,11 +89,31 @@ const CompositionModal = ({
                       </select>
                     </td>
                     <td>
-                      <input
-                        value={edits.isin !== undefined ? edits.isin : tx.isin}
-                        onChange={e => handleCompEdit(tx.id, 'isin', e.target.value)}
-                        style={{ ...cellInputStyle, width: '120px' }}
-                      />
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '3px' }}>
+                        <input
+                          value={txIsinVal}
+                          onChange={e => handleCompEdit(tx.id, 'isin', e.target.value)}
+                          style={{ ...cellInputStyle, width: '132px' }}
+                        />
+                        {(txIds.ilasLabel || showIsinHint) && (
+                          <span className="asset-code-row">
+                            {showIsinHint && (
+                              <span style={{ fontSize: '0.68rem', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+                                {txIds.primaryCode}
+                              </span>
+                            )}
+                            {txIds.ilasLabel && (
+                              <span
+                                className="ilas-code-badge"
+                                style={{ marginTop: 0 }}
+                                title={txIds.ilasPlatform ? `投连险平台编号：${txIds.ilasPlatform} (${txIds.ilasCode})` : undefined}
+                              >
+                                {txIds.ilasLabel}
+                              </span>
+                            )}
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td style={{ fontSize: '0.85rem', color: 'var(--text-secondary)' }}>{tx.name}</td>
                     <td>

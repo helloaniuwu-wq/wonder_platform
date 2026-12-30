@@ -1084,6 +1084,27 @@ tbody tr:hover td {
   margin-top: 3px;
 }
 
+.asset-code-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.ilas-code-badge {
+  background: rgba(var(--accent-secondary-rgb), 0.12);
+  color: var(--accent-secondary);
+  padding: 2px 0.45rem;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  border: 1px solid rgba(var(--accent-secondary-rgb), 0.32);
+  width: fit-content;
+  margin-top: 3px;
+  white-space: nowrap;
+}
+
 /* ==========================================================================
    Forms & Modals
    ========================================================================== */

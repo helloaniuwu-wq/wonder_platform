@@ -962,6 +962,7 @@ export default function PortfolioXRayPanel({
         currency={currency}
         currencySymbol={currencySymbol}
         totalNav={totalNav}
+        quantFunds={quantFunds}
         xrayData={serverXRay}
         localXRay={localXRay}
       />

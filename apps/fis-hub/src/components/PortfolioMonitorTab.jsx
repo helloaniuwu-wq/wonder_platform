@@ -4,6 +4,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../api/client';
 import { getCurrencySymbol } from '../utils/currency';
+import AssetCodeBadges from './AssetCodeBadges';
 
 const FLAG_LABELS = {
   RATES_ELEVATED: '美債長端利率高位',
@@ -24,7 +25,7 @@ const FLAG_LABELS = {
   REEVAL_PERIODIC_DUE: '已達定期再評估日',
 };
 
-const PortfolioMonitorTab = ({ portfolioId, canEdit, onOpenOcrModal, onPortfolioMutated }) => {
+const PortfolioMonitorTab = ({ portfolioId, canEdit, quantFunds = [], onOpenOcrModal, onPortfolioMutated }) => {
   const [health, setHealth] = useState(null);
   const [tickets, setTickets] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -662,7 +663,7 @@ const PortfolioMonitorTab = ({ portfolioId, canEdit, onOpenOcrModal, onPortfolio
                       <tr key={leg.isin}>
                         <td>
                           <div style={{ fontWeight: 600 }}>{leg.name}</div>
-                          <span className="isin-badge">{leg.isin}</span>
+                          <AssetCodeBadges code={leg.isin} quantFunds={quantFunds} />
                         </td>
                         <td>
                           <span
@@ -719,7 +720,7 @@ const PortfolioMonitorTab = ({ portfolioId, canEdit, onOpenOcrModal, onPortfolio
                       <tr key={idx}>
                         <td>
                           <div style={{ fontWeight: 600 }}>{tr.name}</div>
-                          <span className="isin-badge">{tr.isin}</span>
+                          <AssetCodeBadges code={tr.isin} quantFunds={quantFunds} />
                         </td>
                         <td>
                           <span style={{ fontWeight: 700, color: tr.action === 'BUY' ? 'var(--success, #10b981)' : 'var(--danger, #f43f5e)' }}>
