@@ -666,8 +666,13 @@ function App() {
   const sectorData = React.useMemo(() => buildSectorData(data), [data]);
   const top10Data = React.useMemo(() => buildTop10Data(data), [data]);
 
-  const fetchPortfolios = (userOverride) => {
-    const effectiveUser = userOverride !== undefined ? userOverride : currentUser;
+  const currentUserRef = useRef(currentUser);
+  useEffect(() => {
+    currentUserRef.current = currentUser;
+  }, [currentUser]);
+
+  const fetchPortfolios = useCallback((userOverride) => {
+    const effectiveUser = userOverride !== undefined ? userOverride : currentUserRef.current;
     apiFetch('/api/portfolios')
       .then(res => res.json())
       .then(list => {
@@ -687,11 +692,11 @@ function App() {
         });
       })
       .catch(err => console.error("Fetch portfolios error:", err));
-  };
+  }, []);
 
   useEffect(() => {
     fetchPortfolios();
-  }, []);
+  }, [fetchPortfolios]);
 
   const handleAuthSuccess = (user) => {
     setCurrentUser(user);

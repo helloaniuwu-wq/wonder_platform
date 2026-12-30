@@ -13,19 +13,33 @@ const dryRun = process.argv.includes("--dry-run");
 
 function runWrangler(args) {
   const localWrangler = path.join(WORKER_DIR, "node_modules", "wrangler", "bin", "wrangler.js");
-  if (fs.existsSync(localWrangler)) {
-    return execFileSync(process.execPath, [localWrangler, ...args], {
+  const hasLocal = fs.existsSync(localWrangler);
+  const execCmd = hasLocal
+    ? process.execPath
+    : process.platform === "win32"
+      ? "npx.cmd"
+      : "npx";
+  const execArgs = hasLocal ? [localWrangler, ...args] : ["wrangler", ...args];
+
+  try {
+    return execFileSync(execCmd, execArgs, {
       cwd: WORKER_DIR,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
     });
+  } catch (err) {
+    const stdout = String(err?.stdout || "").trim();
+    const stderr = String(err?.stderr || "").trim();
+    if (stdout) console.error(stdout);
+    if (stderr) console.error(stderr);
+    const combined = `${stdout}\n${stderr}`;
+    if (combined.includes("code: 7403") || combined.includes("code: 10000")) {
+      console.error(
+        "::error::Cloudflare API authorization failed for D1. Update GitHub Secret CLOUDFLARE_API_TOKEN with Account > D1:Edit, Account > Workers Scripts:Edit, Account > Account Settings:Read, and Zone > Workers Routes:Edit (wonderwisdom.online), and verify CLOUDFLARE_ACCOUNT_ID."
+      );
+    }
+    process.exit(err?.status || 1);
   }
-  const cmd = process.platform === "win32" ? "npx.cmd" : "npx";
-  return execFileSync(cmd, ["wrangler", ...args], {
-    cwd: WORKER_DIR,
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
 }
 
 function listIncrementalMigrations() {
@@ -51,6 +65,7 @@ function main() {
     "execute",
     DB_NAME,
     "--remote",
+    "--yes",
     "--command",
     "CREATE TABLE IF NOT EXISTS _ci_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL);",
   ]);
@@ -60,6 +75,7 @@ function main() {
     "execute",
     DB_NAME,
     "--remote",
+    "--yes",
     "--json",
     "--command",
     "SELECT name FROM _ci_migrations;",
@@ -76,13 +92,14 @@ function main() {
       continue;
     }
     console.log(`[migrate] Applying ${file}...`);
-    runWrangler(["d1", "execute", DB_NAME, "--remote", "--file", `./migrations/${file}`]);
+    runWrangler(["d1", "execute", DB_NAME, "--remote", "--yes", "--file", `./migrations/${file}`]);
     const now = new Date().toISOString();
     runWrangler([
       "d1",
       "execute",
       DB_NAME,
       "--remote",
+      "--yes",
       "--command",
       `INSERT OR IGNORE INTO _ci_migrations (name, applied_at) VALUES ('${file}', '${now}');`,
     ]);
