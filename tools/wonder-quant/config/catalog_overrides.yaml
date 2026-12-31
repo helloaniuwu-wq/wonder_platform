@@ -246,8 +246,9 @@ slug_overrides:
     currency: EUR
     benchmark_code: HYG
   BD_USHY:
-    yahoo_ticker: USHY
+    yahoo_ticker: USHY.L
     currency: USD
+    is_distributing: true
     benchmark_code: HYG
   BD_UYLX:
     yahoo_ticker: UYLX.L
